@@ -1,0 +1,11 @@
+# Secrets
+.env
+
+# Feeds, maps, graphs and recordings: large, or not ours to republish
+data/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

@@ -1,0 +1,390 @@
+# SafarSaathi: implementation plan
+
+Written 22 December 2026, from `SafarSaathi_Report.docx` (Sem VII).
+Decided by the team: **Gemini for both language understanding and speech**, and **submission at the end of March or start of April 2027**.
+Facts marked **[checked]** were looked up or measured on that date. Anything marked **[to test]** still has to be confirmed. Sprint 0 has started; its measurements are in [SPRINT0.md](SPRINT0.md) and marked **[tested]** here.
+
+---
+
+## 1. What we are building
+
+A commuter sends a text, voice note or location pin on WhatsApp in Hindi, Marathi or English. They get back the next arrivals, a trip plan, the nearest stops, a reminder or a service alert, in the same language, within about 5 seconds.
+
+**The rule everything follows (report §5.3):** the LLM only understands the question. Every time, route and ETA comes from OpenTripPlanner (OTP) or the database. The LLM never produces a number.
+
+### Must, should, could
+
+| Must have (demo fails without it) | Should have | Could have |
+|---|---|---|
+| Text queries in 3 languages | Voice notes | Fares (the metro and rail feeds include them) |
+| Next arrivals: bus, metro, train | Reminders | A second city, to prove "city-agnostic" |
+| Trip plan across modes | Metro service alerts | Spoken replies |
+| Live or scheduled label on every ETA | Follow-ups ("and by bus?") | Usage dashboard |
+| Location pin to nearest stops | Quick-reply buttons and list menu | |
+
+If time runs short, cut from the right.
+
+---
+
+## 2. What we found that changes the report's design
+
+### 2.1 Mumbai transit data exists, but it is unofficial
+
+There is no official open GTFS feed for Mumbai that we could find. A community project, [reclaimchennai/India_GTFS](https://github.com/reclaimchennai/India_GTFS/tree/main/maharashtra), publishes all three modes **[checked]**:
+
+| Feed | Size | Live data | Valid until | Licence |
+|---|---|---|---|---|
+| Bus: BEST, TMT, KDMT, VVMT | 1,609 routes, 10,279 stops, 99,080 trips | **Yes**, trip updates and positions | **15 Feb 2027** | MIT-0 |
+| Metro 1, 2A, 2B, 3, 7 and Navi Mumbai | 7 routes, 110 stops | Alerts only | 7 Dec 2027 | ODbL |
+| Suburban rail: WR, CR, Harbour, Trans-Harbour, Port | 8 routes, 124 stops, 3,255 trips | **No** | 31 May 2027 | ODbL 1.0 |
+
+When we checked the live bus feed at 21:43 on 22 December, it was tracking 1,379 buses and predicting arrivals for 1,129 trips.
+
+What this means for us:
+
+- **"Real-time" means buses only.** The feed's authors say no metro operator publishes train positions, and the suburban feed is timetable only. Trains and metro must always be labelled "as per timetable". Objective VII in the report already covers this, so present it as a feature.
+- **The bus timetable expires on 15 February 2027, in the middle of the project.** The nightly refresh has to work before then, and it must warn us when a feed has under 14 days left.
+- **The bus timetable is about twice as fast as real buses [tested].** It has BEST buses averaging 36 km/h, when live data shows 14 to 17 km/h even at 11 pm. Uncorrected, OTP will recommend buses that lose to the train in real life. Sprint 2 corrects this.
+- **Some rail timetables are old.** The Central main line data is from October 2024 and Trans-Harbour from January 2024. Spot-check them against the current printed timetable.
+- **Metro times are partly headways** ("every 8 minutes"), not exact departures. Word those replies differently.
+- **Use the rail feed from 22 December 2026 or later only.** Its authors withdrew earlier versions, which came from an m-Indicator export.
+- **Permissions.** Credit the operators, reclaim.city and OpenStreetMap. The feed's terms say raw bus positions belong to the operators, so don't store or republish them. Ask Prof. Kuchiwale to send BEST a short letter requesting permission for academic use; it also helps in the viva.
+- **It can stop without notice.** Keep a dated copy of every static feed that passes validation.
+
+### 2.2 WhatsApp rules and cost
+
+- **AI policy.** Meta bars AI providers from the platform when AI is the *primary* function, and allows it when "incidental or ancillary" ([terms](https://www.facebook.com/legal/Meta-Terms-for-WhatsApp-Business-Platform), last modified 23 Sep 2026) **[checked]**. SafarSaathi is a transit service that uses an LLM to read questions, which should be on the allowed side, but Meta decides. So the bot must decline off-topic questions and never act as a general chatbot.
+- **Cost.** Since 1 October 2026 each business number gets 1,000 free service messages a month, and then every reply is charged ([pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing)) **[checked]**. Send one message per answer, not three.
+- **Test number.** Meta's free test number can message at most **5 registered phones** **[checked]**. That covers us and the guide, but the examiners' phones must be added before the viva.
+- **User data.** WhatsApp messages must not be used to train or improve general AI models. Our evaluation questions must be written or recorded by us, not taken from user chats.
+- **This rules out Gemini's free tier for WhatsApp messages.** On the free tier, Google uses what we send to improve its products, human reviewers may read it, and its terms say not to submit personal information ([terms](https://ai.google.dev/gemini-api/terms)) **[checked]**. On the paid tier it doesn't use our data that way. So we keep two separate Gemini projects:
+
+  | Key | Used for | Cost |
+  |---|---|---|
+  | Free | Simulator, prompt work, our own evaluation questions and clips | Free, with daily limits |
+  | Paid | Everything that arrives through WhatsApp, and all testing with commuters | Prepaid, usually $5 minimum |
+
+- **Age.** Gemini's terms don't allow apps aimed at under-18s. Say in the welcome message that the service is for adults.
+
+### 2.3 Problems in the report's design to fix
+
+| Report says | Problem | What we do |
+|---|---|---|
+| Phone numbers stored only as hashes (§4.3) | A reminder can't be sent to a hash | Keep the hash for lookup. Also store the number **encrypted**, only while a reminder is active, then delete it |
+| Reminders and alerts pushed into the chat | Outside 24 hours from the user's last message, WhatsApp allows only pre-approved templates | v1 accepts reminders only within that 24-hour window |
+| Redis merges live delays (§6.2) | OTP already merges GTFS-Realtime itself | Configure OTP's updater. Redis holds feed freshness, duplicate-message checks and rate limits |
+| LLM composes and translates replies | Slower, costs more, and can alter numbers | Fixed reply templates in 3 languages, filled in by code |
+| Java 21 (§3.2) | OTP 2.10.0, the current release, needs Java 25 | Use the official OTP Docker image, so nobody installs Java |
+| Whisper transcribes voice notes (§3.2, §6.2) | Weak on Marathi, and too heavy for our laptops | Use Gemini. Update the report, and keep Whisper in the literature review |
+| MahaBERT / IndicNLP | Not needed if Gemini extracts intent | Drop them, or use one as a comparison baseline in the evaluation |
+| Stops table has only `name_hi`, `name_mr` | People use many spellings and landmarks | Add `stop_aliases` and `places` tables |
+| No app combines modes (§2.2) | The Mumbai One app now covers 11 operators, and Google Maps shows live BEST buses | Update the literature review. Our difference is WhatsApp, voice, and Hindi/Marathi with no install. **Examiners are likely to ask this** |
+
+### 2.4 What runs where
+
+Commuters need only WhatsApp. Gemini runs on Google's servers, so no AI model runs on our machines. But three things are our own programs and need a computer that is switched on:
+
+| Program | Why Gemini can't replace it |
+|---|---|
+| Our backend | WhatsApp has to deliver each message somewhere, and something has to send the reply |
+| OpenTripPlanner | It works out routes and times from the real timetable. An LLM would make them up |
+| PostgreSQL and Redis | They hold stops, sessions and reminders |
+
+- **While building:** our laptops.
+- **For the demo and commuter testing:** a cloud VM, as the report already plans (§5.3), so the bot doesn't depend on a laptop staying awake.
+
+**Memory is the only hardware concern.** All of Mumbai runs on our 8 GB laptop: 2.1 GB to build the graph, 1.1 to 1.9 GB to serve it **[tested]**. It is tight, so close other programs while building, or use the small graph (metro and trains, 0.5 GB). The demo VM needs at least 4 GB.
+
+---
+
+## 3. Architecture
+
+```
+WhatsApp ──► Cloud API ──► POST /webhook ─┐
+                                          ├─► Orchestrator ─► Reply templates ─► WhatsApp
+Web simulator ──────────► POST /sim ──────┘      │                 (en / hi / mr)
+                                                 │
+          ┌──────────────────────────────┬───────┴────────┬──────────────┐
+          ▼                              ▼                ▼              ▼
+   Gemini understanding             Stop resolver     OTP client      Sessions,
+   (text or voice in,               (aliases, fuzzy,  (departures,    reminders
+    one call, JSON out)             PostGIS)          trip plans)
+          │                              │                │              │
+     Gemini API                      PostgreSQL     OTP 2.10 ◄── bus     PostgreSQL
+     (Google's servers)              + PostGIS      (Docker)     live    + Redis
+                                                                 feed
+```
+
+**The web simulator** is a one-page chat UI that uses the same orchestrator. It lets us build before WhatsApp is ready, test without using up free messages, and still demo if WhatsApp or the college network fails.
+
+### Stack
+
+| Part | Choice | Reason |
+|---|---|---|
+| Backend | Python 3.11, FastAPI, managed with `uv` | As in the report; both are already installed |
+| Database | PostgreSQL 15 + PostGIS, Redis 7, in Docker | As in the report |
+| Routing | `opentripplanner/opentripplanner:2.10.0` Docker image | Current release |
+| Map | Geofabrik western-zone extract (226 MB), cropped to the Mumbai region | A smaller graph needs less memory |
+| Language and speech | Gemini API, Google's official Python SDK | One provider, one key, text and voice |
+| Background work | One asyncio loop inside the app | Enough for a prototype; no Celery |
+| Tests | pytest, GitHub Actions | |
+
+### Which Gemini model
+
+Gemini models accept audio as well as text, so a voice note can go straight in and come back as the same JSON, in one call. That is simpler and faster than transcribing first.
+
+| Model | Price per 1M tokens (in / out) | Per 1,000 queries | Role |
+|---|---|---|---|
+| `gemini-3.5-flash-lite` | about $0.30 / $2.50 | about $1 | Our text model: 29 of 30 test questions right. Accepts voice **[tested]**; accuracy on real voice notes **[to test]** |
+| `gemini-helium` | $1.50 / $7.50 | about $4 | Use if Flash-Lite misses our targets. Accepts audio. Only 20 free requests a day, so testing it needs the paid key **[tested]** |
+| `gemini-transcribe-1` | about $0.003 per minute of audio | | Fallback for voice, see below. Beta API only **[tested]** |
+
+All three have a free tier. The estimates assume about 1,500 input and 200 output tokens per query; thinking tokens would add to that. Prices are from December 2026, so check them again before paying. Run the evaluation on both text models and keep the cheaper one that meets the targets.
+
+### Voice: two routes to compare
+
+1. **Direct:** send the audio to the model and get JSON back. One call, so the fastest.
+2. **Transcribe first:** `gemini-transcribe-1` accepts up to 1,000 custom vocabulary terms, so we can give it our station and stop names. Then understand the text. Two calls, but possibly better on place names.
+
+Both routes work with a computer-spoken English clip **[tested]**. Google's pages don't confirm Marathi by name for the transcription model, so our own recordings decide between them **[to test]**.
+
+How good is Gemini on our languages? Percentage of words wrong in one 2026 benchmark (lower is better):
+
+| | Gemini 3 Flash | Sarvam Saaras v3 | IndicConformer |
+|---|---|---|---|
+| Hindi | 14.5 | 14.5 | 13.8 |
+| Marathi | 21.9 | 20.4 | 19.4 |
+
+Gemini is close to the specialist Indian models. A separate paper put Whisper large-v3 at about 80% on Marathi. About one Marathi word in five is still wrong, though, so judge voice by **whether the right stop was found**, and always show the user what was heard. Keep the Gemini code in one file so Sarvam could replace it for voice if needed.
+
+---
+
+## 4. Core contracts
+
+Agree these first. They let three people work in parallel.
+
+**What Gemini returns for every message, typed or spoken**
+
+```json
+{
+  "heard": "what the user said, word for word (voice notes only)",
+  "language": "en | hi | mr",
+  "intent": "next_arrival | plan_trip | nearest_stop | set_reminder | service_alert | help | out_of_scope",
+  "origin": "text as the user said it, or null",
+  "destination": "text or null",
+  "mode": "any | bus | metro | train",
+  "route": "e.g. 332, or null",
+  "time": { "type": "now | depart_at | arrive_by", "value": "HH:MM or null" },
+  "follow_up": false
+}
+```
+
+Gemini returns the place name as spoken. Our code, not Gemini, maps it to a stop.
+
+**Function boundaries**
+
+```python
+understand(message: Text | Audio, session: Session) -> Query              # Gemini
+resolve(place: str, near: LatLon | None, mode: Mode) -> list[Candidate]   # with scores
+departures(stop_id: str, mode: Mode, limit: int) -> list[Departure]       # with is_live
+plan(origin: StopId | LatLon, dest: StopId | LatLon, when: When, mode: Mode) -> list[Itinerary]
+render(result: Result, language: Lang) -> OutgoingMessage                 # no LLM
+```
+
+Give `plan` a stop ID whenever we know the stop. A map point near Dadar station gave a 25-minute walk to a platform next door.
+
+**When an ETA may be called live:** OTP marks it as real-time **and** the feed's timestamp is under 2 minutes old. If the source stops, the feed keeps serving its last data, so checking OTP's flag alone would label stale times as live.
+
+**How stops are resolved**
+
+1. Normalise: lower-case, strip "station", "stn", "स्टेशन", and Marathi endings ("अंधेरीहून" → "अंधेरी").
+2. Exact match on aliases, then fuzzy match with RapidFuzz in both scripts.
+3. If there is no good match, look in `places` (landmarks from OpenStreetMap).
+4. One clear winner: use it. Several close ones: send up to 3 buttons ("Andheri station / Andheri metro / Andheri bus depot"). None: ask the user to rephrase or share a pin.
+
+**Database:** the 8 tables in Fig. 5.3.1, plus `stop_aliases`, `places` and `feed_versions`. `trips` and `stop_times` also serve as the timetable fallback when OTP is down.
+
+---
+
+## 5. Repository layout
+
+```
+app/
+  main.py            FastAPI app
+  channels/          whatsapp.py, simulator.py
+  understanding/     schema.py, prompt.py, gemini.py
+  stops/             normalise.py, resolver.py
+  transit/           otp.py, freshness.py, fallback.py
+  replies/           render.py, templates/{en,hi,mr}.yaml
+  sessions/          store.py, reminders.py
+  orchestrator.py
+pipeline/            download, validate, load, build aliases, build OTP graph
+otp/                 build-config.json, router-config.json
+eval/                questions/*.jsonl, clips/, run_eval.py
+tests/
+docs/                PLAN.md, SETUP.md, SPRINT0.md
+docker-compose.yml
+```
+
+Keep API keys in `.env` and out of git. Keep feeds, map files and graphs out of git too.
+
+---
+
+## 6. Schedule
+
+The report's weeks 1–5 (survey, analysis, design) are done. The dates below keep its sprint order and assume we start on **28 December 2026**.
+
+| Phase | Dates |
+|---|---|
+| Sprint 0: setup and risk tests | 28 Dec – 3 Jan |
+| Sprint 1: conversation | 4 – 17 Jan |
+| Sprint 2: stops and routing | 18 – 31 Jan |
+| Sprint 3: live ETAs and voice | 1 – 14 Feb |
+| Sprint 4: pins, reminders, alerts | 15 – 28 Feb |
+| Testing and evaluation | 1 – 14 Mar |
+| Report and presentation | 8 – 21 Mar |
+| **Ready to submit** | **21 Mar** |
+| Buffer | 22 Mar until submission |
+
+The buffer is for guide corrections, exams and printing. Don't plan features into it. To make 21 March realistic, **each sprint ends by writing its own section of the final report**, with screenshots, while the work is fresh.
+
+### Sprint 0: setup and risk tests (28 Dec – 3 Jan)
+
+Answer the questions that could sink the project before writing features.
+
+- [x] Docker Compose with Postgres/PostGIS and Redis. CI is written, and runs once the project is on GitHub
+- [x] **Test 1, OTP:** build a graph from the three feeds and the cropped map. Record build memory, running memory and time per query. Plan Andheri → Churchgate.
+- [ ] **Test 2, WhatsApp:** create the Meta app and test number, and echo a message back through a tunnel
+- [x] **Test 3, live data:** confirm a bus ETA from OTP changes when the live feed is on
+- [ ] **Test 4, Gemini:** send 10 typed questions and 10 voice notes per language, trying both voice routes. Use real WhatsApp voice notes, to confirm their OGG format is accepted. *Typed questions are done on Flash-Lite; voice needs our recordings.*
+- [ ] Agree the contracts in section 4
+
+**Done when:** all four tests have a written result, and we have decided where OTP runs and which voice route to build.
+
+### Sprint 1: conversation (4 – 17 Jan)
+
+- [ ] Webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
+- [ ] Web simulator
+- [ ] Gemini understanding with a few-shot prompt in 3 languages, including Hinglish and Romanised Marathi
+- [ ] Sessions, language menu, help, polite refusal of off-topic questions
+- [ ] First 150 evaluation questions. The scoring script is ready
+- [ ] Deal with slow Gemini replies: some take about 9 s, so send "one moment" after 4 s, or try again
+- [ ] Start recording average bus speeds by route and hour from the live feed. Averages only, not positions
+
+**Done when:** "अंधेरीहून चर्चगेटला जायचंय, पुढची ट्रेन कधी?" returns the correct JSON on WhatsApp and in the simulator.
+
+### Sprint 2: stops and routing (18 – 31 Jan)
+
+- [ ] Nightly pipeline: download, validate, load, rebuild the graph, swap it in only if checks pass, warn on expiry
+- [ ] Aliases: feed translations for rail and metro, generated transliterations for 10,279 bus stops, hand-written nicknames for the 150 busiest places (CSMT/VT, Dadar, BKC)
+- [ ] **Correct the bus times** using the recorded speeds, before the graph is built. Check that 10 peak-hour bus trips take about as long as Google Maps says
+- [ ] Treat stations with several stops, such as Dadar, as one place
+- [ ] Stop resolver with "did you mean" buttons
+- [ ] Next arrivals and trip plans from OTP; reply templates in 3 languages
+- [ ] Rank by total time, transfers, then walking
+
+**Done when:** 20 real journeys match what we would do ourselves. **Show this to the guide; it is the first full demo.**
+
+### Sprint 3: live ETAs and voice (1 – 14 Feb)
+
+- [ ] OTP live updater, freshness check, live/scheduled label, timetable fallback
+- [ ] Voice notes: download, send to Gemini, echo what was heard ("You asked: …")
+- [ ] Record 60 test clips and measure how often the right stop is found
+- [ ] Follow-ups using the session ("and by bus?")
+- [ ] **Confirm the refresh has picked up a bus feed valid beyond 15 Feb**
+
+**Done when:** a Marathi voice note gets a correct live bus ETA, and switching off the live feed changes the label to "scheduled".
+
+### Sprint 4: pins, reminders, alerts (15 – 28 Feb)
+
+- [ ] Location pin to nearest stops with next departures
+- [ ] Reminders, including encryption and deletion of the phone number
+- [ ] Metro service alerts
+- [ ] Privacy notice, "delete my data" command, rate limit per user
+- [ ] Deploy to the demo server with HTTPS
+
+**Done when:** every row in "must have" and "should have" works on a real phone.
+
+### Testing and evaluation (1 – 14 Mar)
+
+Feature freeze on 1 March: only bug fixes after that. Finish writing the evaluation questions by 28 February, so these two weeks go on measuring and fixing. See section 7.
+
+### Report and presentation (8 – 21 Mar)
+
+- [ ] Join up the sections written in each sprint
+- [ ] Replace "expected results" with measured ones; fix the points in section 2.3
+- [ ] Record a backup demo video
+- [ ] Rehearse the viva with the demo running on the simulator only
+
+---
+
+## 7. How we prove it works
+
+| Metric | Target (report) | How we measure it |
+|---|---|---|
+| Language detection | ≥ 94% | 600 questions, 200 per language |
+| Intent recognition | ≥ 90% | Same set |
+| Understanding, en / hi / mr | 96 / 93 / 90% | Language, intent, origin and destination all correct |
+| Questions resolved | ≥ 90% | Correct stop and a usable answer |
+| Response time | ≤ 5 s | Median **and** 95th percentile, from webhook to send; text and voice reported separately |
+| Live ETA error *(new)* | Report it | Predicted against actual arrival, 30 buses watched at a stop |
+| Voice, right stop found *(new)* | Report it | 60 clips, quiet and noisy |
+
+Rules that keep the numbers honest:
+
+- Whoever writes the prompt doesn't write the test questions. No test question may appear in the prompt.
+- With 200 questions per language, results are accurate to about ±3.5 points; with 100, about ±5. Fewer than 200 can't show a real gap between 93% and 90%.
+- Compare against a baseline (keyword matching with RapidFuzz and no LLM). It shows what the LLM adds.
+- Try it with 10–15 commuters, including some elderly ones. The test number allows only 5 phones, so use the simulator or register a real number.
+
+---
+
+## 8. Who does what
+
+Pick by interest. Each role owns its folders and reviews one other.
+
+| Role | Owns | Heaviest in |
+|---|---|---|
+| **A: Channel and backend** | `channels/`, `sessions/`, orchestrator, deployment | Sprints 1, 4 |
+| **B: Transit data** | `pipeline/`, `otp/`, `transit/` | Sprints 0, 2, 3 |
+| **C: Language** | `understanding/`, `stops/`, `replies/` | Sprints 1, 2, 3 |
+
+Everyone writes 200 evaluation questions. Work on branches, merge through pull requests with one review, and demo every second Sunday.
+
+---
+
+## 9. Main risks
+
+| Risk | Likelihood | What we do |
+|---|---|---|
+| Bus timetable is too optimistic, so trip plans are wrong | High | Correct the times from recorded speeds; use live times when there are any; say "about" |
+| Gemini is sometimes slower than our 5 s target | High | Send "one moment"; give up after 10 s and apologise; report the 95th percentile honestly |
+| OTP runs out of memory | Low | Fits on 8 GB **[tested]**; small graph for daily work; cloud VM for the demo |
+| Marathi voice notes are misheard | Medium | Test in week 1; give Gemini our stop names; show what was heard; offer buttons |
+| Gemini's free limits run out during evaluation | Medium | Spread runs over several days, or use the paid key |
+| Gemini changes or retires a model | Low | Model name in a config file; re-run the evaluation before switching |
+| Community feed goes down or expires | Medium | Dated copies; expiry warning; timetable fallback; simulator demo |
+| Bus matched to the wrong trip | Medium | Known limit of the feed on frequent routes; say "about", and measure the ETA error |
+| Meta rejects or restricts the app | Medium | Stay transit-only; simulator as backup |
+| Similar stop names confuse the bot | Medium | "Did you mean" buttons; prefer stops near the user's pin |
+| Exams eat a sprint | Medium | Cut "could", then "should" |
+
+---
+
+## 10. Before Sprint 0
+
+1. **Accounts:** a Meta developer account and a Google AI Studio account with a free Gemini key. Add the paid project before Sprint 1 connects WhatsApp to Gemini. One teammate should own each. Never put keys in chat or in git.
+2. **Hardware:** compare the three laptops. Whoever has 16 GB or more takes role B.
+3. **Guide:** show Prof. Kuchiwale section 2, especially that live data covers buses only, and ask for the BEST letter.
+4. **Dates:** submission is at the end of March or start of April. Get the exact date and the Sem VIII review dates, and adjust section 6.
+
+---
+
+## Sources
+
+- Mumbai feeds, live data and terms: [India_GTFS](https://github.com/reclaimchennai/India_GTFS), [croyla/mumbai-gtfs](https://github.com/croyla/mumbai-gtfs), [Mumbai-Suburban-Rail-GTFS](https://github.com/TracksideTransport/Mumbai-Suburban-Rail-GTFS)
+- OTP: [tutorial](https://docs.opentripplanner.org/en/latest/Basic-Tutorial/), [live updaters](https://docs.opentripplanner.org/en/latest/GTFS-RT-Config/)
+- WhatsApp: [pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing), [terms](https://www.facebook.com/legal/Meta-Terms-for-WhatsApp-Business-Platform), [getting started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
+- Gemini: [models](https://ai.google.dev/gemini-api/docs/models), [pricing](https://ai.google.dev/gemini-api/docs/pricing), [audio](https://ai.google.dev/gemini-api/docs/audio), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [terms](https://ai.google.dev/gemini-api/terms). The Flash-Lite price and OGG support came from an automated summary of these pages, so confirm both before relying on them
+- Speech accuracy: [SraVaani 1.0, Table 3](https://arxiv.org/html/2608.08235) for Gemini, Sarvam and IndicConformer; [Dolphin paper](https://arxiv.org/pdf/2503.20212) for Whisper (read from a search extract; check the table before citing it). The two use different test sets
+- Mumbai One: [Railway Gazette](https://www.railwaygazette.com/technology/integrated-transport-app-covers-multiple-mumbai-public-transport-operators/69845.article), [Knocksense](https://www.knocksense.com/mumbai/indias-first-common-mobility-app-mumbai-one-integrates-11-public-transport-services)

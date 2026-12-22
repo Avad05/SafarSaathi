@@ -1,0 +1,16 @@
+{
+  "updaters": [
+    {
+      "type": "stop-time-updater",
+      "feedId": "bus",
+      "url": "https://maps.reclaim.city/mumbai/rt/trip_updates.pb",
+      "frequency": "PT30S"
+    },
+    {
+      "type": "real-time-alerts",
+      "feedId": "metro",
+      "url": "https://metro.reclaim.city/rt/mumbai/service_alerts.pb",
+      "frequency": "PT1M"
+    }
+  ]
+}

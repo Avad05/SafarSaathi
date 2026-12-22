@@ -1,0 +1,12 @@
+{
+  "transitModelTimeZone": "Asia/Kolkata",
+  "transitServiceStart": "-P2D",
+  "transitServiceEnd": "P60D",
+  "osmDefaults": { "timeZone": "Asia/Kolkata" },
+  "osm": [{ "source": "mumbai.osm.pbf" }],
+  "transitFeeds": [
+    { "type": "gtfs", "feedId": "bus", "source": "bus.gtfs.zip" },
+    { "type": "gtfs", "feedId": "metro", "source": "metro.gtfs.zip" },
+    { "type": "gtfs", "feedId": "rail", "source": "rail.gtfs.zip" }
+  ]
+}

@@ -1,0 +1,40 @@
+# Memory limits are set for an 8 GB laptop. Raise OTP_HEAP and OTP_LIMIT on a bigger machine.
+services:
+  db:
+    image: postgis/postgis:15-3.5-alpine
+    environment:
+      POSTGRES_DB: safarsaathi
+      POSTGRES_USER: safarsaathi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    mem_limit: 512m
+    healthcheck:
+      # Over the network, because the first-time setup server only listens on the local socket
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U safarsaathi"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  # Started only when asked for: docker compose --profile otp up otp
+  # Needs a graph first: uv run python -m pipeline.build_graph
+  otp:
+    profiles: ["otp"]
+    image: opentripplanner/opentripplanner:2.10.0
+    command: ["--load", "--serve"]
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx${OTP_HEAP:-1500m}"
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["./data/graph/${OTP_GRAPH:-full}:/var/opentripplanner"]
+    mem_limit: ${OTP_LIMIT:-2300m}
+
+volumes:
+  db:

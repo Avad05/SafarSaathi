@@ -1,0 +1,73 @@
+# Setup
+
+You need Git, [uv](https://docs.astral.sh/uv/) and Docker Desktop (running). Run everything from the project folder.
+
+## 1. Install and test
+
+```powershell
+uv sync
+uv run pytest
+```
+
+## 2. Keys
+
+Copy `.env.example` to `.env` and put your keys in **`.env` only**. Git ignores `.env`; it does not ignore `.env.example`, so keys must never go there.
+
+## 3. Transit data and route planner
+
+```powershell
+uv run python -m pipeline.download
+uv run python -m pipeline.build_graph full
+docker compose --profile otp up -d otp
+uv run python -m pipeline.check_graph
+```
+
+The planner's own map is then at http://localhost:8080.
+
+On a laptop that struggles, build the small graph (metro and trains, no buses):
+
+```powershell
+uv run python -m pipeline.build_graph small metro rail
+$env:OTP_GRAPH = "small"
+docker compose --profile otp up -d otp
+uv run python -m pipeline.check_graph --no-bus
+```
+
+Stop it with `docker compose --profile otp down` to get the memory back.
+
+## 4. Gemini test
+
+Typed questions:
+
+```powershell
+uv run python -m eval.run_eval
+```
+
+Voice notes: record the 30 questions in `eval/questions/smoke.jsonl` as WhatsApp voice notes. Share the recording between the three of you, so there are different voices, and do some of them in a noisy place. Save each one from WhatsApp as `data/clips/01.ogg` for line 1, `02.ogg` for line 2, and so on. Then compare the two routes:
+
+```powershell
+uv run python -m eval.run_eval --clips data/clips
+uv run python -m eval.run_eval --clips data/clips --transcribe
+```
+
+## 5. WhatsApp test
+
+1. At [developers.facebook.com](https://developers.facebook.com), create an app and add WhatsApp to it. Meta gives you a test number.
+2. Under **WhatsApp > API Setup**, add your own phone as a recipient. The limit is 5.
+3. Fill in the four `WHATSAPP_` lines in `.env`. The verify token is any random text you choose.
+4. Start the app:
+
+   ```powershell
+   uv run uvicorn app.main:app --port 8000
+   ```
+
+5. In a second terminal, open a temporary public address to it:
+
+   ```powershell
+   docker run --rm cloudflare/cloudflared tunnel --url http://host.docker.internal:8000
+   ```
+
+6. Under **WhatsApp > Configuration**, enter the `https://….trycloudflare.com` address from step 5 followed by `/webhook`, and your verify token. Subscribe to `messages`.
+7. Send a text, a voice note and a location pin to the test number. Each should get a reply describing what arrived.
+
+The public address changes every time step 5 is restarted, so update it in Meta's settings when it does.

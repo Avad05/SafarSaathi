@@ -1,0 +1,26 @@
+[project]
+name = "safarsaathi"
+version = "0.1.0"
+description = "Multilingual WhatsApp assistant for Mumbai public transport"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "fastapi",
+    "google-genai",
+    "gtfs-realtime-bindings",
+    "httpx",
+    "pydantic-settings",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100

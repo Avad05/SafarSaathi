@@ -1,0 +1,40 @@
+"""What Gemini returns for every message. See section 4 of docs/PLAN.md."""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Language = Literal["en", "hi", "mr"]
+Mode = Literal["any", "bus", "metro", "train"]
+Intent = Literal[
+    "next_arrival",
+    "plan_trip",
+    "nearest_stop",
+    "set_reminder",
+    "service_alert",
+    "help",
+    "out_of_scope",
+]
+
+
+class When(BaseModel):
+    type: Literal["now", "depart_at", "arrive_by"]
+    value: str | None = Field(description="24-hour HH:MM, or null when type is now")
+
+
+class Query(BaseModel):
+    heard: str | None = Field(description="Voice notes only: the exact words spoken. Else null")
+    language: Language
+    intent: Intent
+    origin: str | None = Field(description="Place name only, without case endings")
+    destination: str | None = Field(description="Place name only, without case endings")
+    mode: Mode
+    route: str | None = Field(description="Bus route number or line name, if the user gave one")
+    time: When
+    follow_up: bool = Field(description="True if it only makes sense with the previous question")
+
+
+class VoiceQuery(Query):
+    """The same, but the transcript is required, because we show users what we heard."""
+
+    heard: str = Field(description="The exact words spoken, in the script of that language")
