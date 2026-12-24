@@ -7,6 +7,9 @@ class Settings(BaseSettings):
     gemini_free_key: str = ""
     gemini_paid_key: str = ""
 
+    groq_api_key: str = ""
+    openrouter_api_key: str = ""
+
     railradar_key: str = ""
 
     telegram_token: str = ""

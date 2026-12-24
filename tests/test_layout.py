@@ -10,6 +10,7 @@ from app import orchestrator
 from app.replies import render
 from app.replies.markup import bold, italic, plain, to_html
 from app.sessions.store import Session
+from app.stops.landmarks import Spot
 from app.stops.resolver import Place
 from app.transit import otp
 from app.transit.buses import Bus, BusStops, NoBusData
@@ -48,9 +49,18 @@ def bus(leaves: int, arrives: int, live=True, walk_before=0, walk_after=0) -> Bu
     return Bus("332", "x", *stops, at(leaves), at(arrives), live, walk_before, walk_after)
 
 
+POWAI = Spot({"en": "Powai", "hi": "पवई"}, 19.1, 72.9, 3)
+
+
 class Stations:
     def find(self, name, mode="any"):
-        return Place((name,))
+        return None if name == "Powai" else Place((name,))
+
+    def near(self, name, mode="any"):
+        return Place(("Kanjur Marg", "Vikhroli"), POWAI) if name == "Powai" else None
+
+    def road_km(self, spot, stop):
+        return 3.2
 
     def name(self, stop, language):
         return stop
@@ -60,20 +70,17 @@ class Stations:
 
 
 class FakeBuses:
-    def __init__(self, found=(), direct=True, station="rail:x", error=False):
-        self.found, self.is_direct, self.station, self.error = list(found), direct, station, error
+    def __init__(self, found=(), station="rail:x", error=False):
+        self.found, self.station, self.error = list(found), station, error
         self.asked = []
 
     def find(self, name, stations):
         self.asked.append(name)
         return BusStops({name: 0.0}, self.station)
 
-    def direct(self, a, b, day):
+    async def next(self, *args):
         if self.error:
             raise NoBusData
-        return self.is_direct
-
-    async def next(self, *args):
         return self.found
 
 
@@ -86,6 +93,7 @@ def question(**changes) -> Query:
         "destination": "Andheri",
         "mode": "any",
         "route": None,
+        "via": None,
         "time": {"type": "now", "value": None},
         "follow_up": False,
     }
@@ -94,9 +102,9 @@ def question(**changes) -> Query:
 
 @pytest.fixture
 def ask(monkeypatch):
-    def send(found, buses, session=None, delay=None, **changes) -> str:
-        async def journeys(*args, **kwargs):
-            return found
+    def send(found, buses, session=None, delay=None, through=(), **changes) -> str:
+        async def journeys(*args, via=(), **kwargs):
+            return list(through) if via else found
 
         async def statuses(trains, now):
             return {found[0].rides[0]: Status("upcoming", "", delay, "2")} if delay else {}
@@ -112,19 +120,19 @@ def ask(monkeypatch):
 
 def test_the_whole_layout(ask):
     found = [with_change(13), with_change(18), with_change(27, towards="Kurla")]
-    assert ask(found, FakeBuses(direct=False)) == (
+    assert ask(found, FakeBuses()) == (
         "🚆🚇 Kanjur Marg → Andheri\n"
         "Fastest: 28 min, 1 change\nLeave 14:13, reach 14:41\n\n"
         "🚆 14:13 Kanjur Marg\nCentral line towards Thane\nGet off at Ghatkopar, 14:20\n\n"
         "🚇 14:24 Ghatkopar\nMetro line 1 towards Andheri\nGet off at Andheri, 14:41\n\n"
-        "Same route, later\n14:18 → 14:46\n14:27 → 14:55, towards Kurla\n\n"
+        "Same route, later\n14:18 → 14:46\n14:27 → 14:55\n\n"
         "🕒 As per timetable, not live."
     )
 
 
 def test_different_routes_are_separate_options(ask):
     direct = [trip(ride(TRAIN, "Kanjur Marg", "Andheri", n, n + 26)) for n in (20, 30)]
-    text = ask([with_change(13), *direct], FakeBuses(direct=False))
+    text = ask([with_change(13), *direct], FakeBuses())
     title, first, second, _ = text.split(render.DIVIDER)
     assert "Option" not in title
     # The later one takes 26 minutes, so the first is not called the fastest
@@ -176,6 +184,7 @@ def test_nothing_is_called_fastest_without_comparing(ask):
         (FakeBuses([bus(1, 2)]), {"time": {"type": "arrive_by", "value": "15:00"}}),
     ):
         text = ask([with_change(13)], buses, **changes)
+        assert "Fastest" not in text
         assert "\n28 min, 1 change" in text
         assert "332" not in text
 
@@ -238,11 +247,12 @@ def buttons(ask, found, buses, **changes) -> list[str]:
 
 def test_only_buttons_that_would_work_are_offered(ask):
     found = [with_change(13)]
-    assert buttons(ask, found, FakeBuses()) == ["later", "back", "bus"]
-    assert buttons(ask, found, FakeBuses(), mode="train") == ["later", "back", "bus"]
-    assert buttons(ask, found, FakeBuses(direct=False)) == ["later", "back"]
+    some = FakeBuses([bus(5, 30)])
+    assert buttons(ask, found, some) == ["later", "back", "bus"]
+    assert buttons(ask, found, some, mode="train") == ["later", "back", "bus"]
+    assert buttons(ask, found, FakeBuses()) == ["later", "back"]
     assert buttons(ask, found, FakeBuses(error=True)) == ["later", "back"]
-    assert buttons(ask, [], FakeBuses()) == ["bus"]
+    assert buttons(ask, [], some) == ["bus"]
     assert buttons(ask, found, FakeBuses([bus(5, 30)]), mode="bus") == ["later", "back", "train"]
     assert buttons(ask, found, FakeBuses([bus(5, 30)], station=None), mode="bus") == [
         "later",
@@ -286,3 +296,162 @@ def test_minutes_agree_with_the_times_shown(ask):
     second = replace(second, arrives=second.arrives + timedelta(seconds=5))
     text = ask([trip(first, second)], FakeBuses())
     assert "28 min, 1 change\nLeave 14:13, reach 14:41" in text
+
+
+def via_thane(leaves: int, takes: int = 40) -> Journey:
+    return trip(
+        ride(TRAIN, "Kanjur Marg", "Thane", leaves, leaves + 15),
+        ride((None, "Trans-Harbour line"), "Thane", "Andheri", leaves + 20, leaves + takes),
+    )
+
+
+def test_via_is_compared_with_the_fastest_way(ask):
+    found = [with_change(13), with_change(18), via_thane(15, 60)]
+    text = ask(found, FakeBuses(), through=[via_thane(15), via_thane(25)], via="Thane")
+    title, first, second, _ = text.split(render.DIVIDER)
+    assert title.endswith("Going via Thane gets you there 14 min later.\n\n")
+    assert first.startswith("\n\nOption 1\nFastest: 28 min, 1 change\nLeave 14:13, reach 14:41")
+    assert "Same route, later\n14:18 → 14:46" in first
+    assert second.startswith("\n\nOption 2: via Thane\n40 min, 1 change\nLeave 14:15, reach 14:55")
+    assert "Same route, later\n14:25 → 15:05" in second
+
+
+def test_later_after_via_skips_no_trains(ask):
+    session = Session()
+    found = [with_change(13), with_change(18)]
+    ask(found, FakeBuses(), session, through=[via_thane(15), via_thane(45)], via="Thane")
+    assert f"{session.shown_until:%H:%M}" == "14:18"
+
+
+def test_via_when_arriving_by_a_time(ask):
+    time = {"type": "arrive_by", "value": "15:00"}
+    text = ask([with_change(30)], FakeBuses(), through=[via_thane(18)], via="Thane", time=time)
+    assert "Going via Thane, you need to leave 12 min earlier." in text
+
+
+def test_via_a_place_the_best_way_already_goes_through(ask):
+    text = ask([via_thane(5)], FakeBuses(), through=[via_thane(5)], via="Thane")
+    assert text.startswith("The fastest way I found already goes via Thane.\n\n🚆 Kanjur Marg")
+    assert "Option" not in text
+    # The same lines and stations, found at another time
+    assert "already goes via" in ask(
+        [via_thane(5)], FakeBuses(), through=[via_thane(9)], via="Thane"
+    )
+
+
+def test_no_way_via_a_place_is_said(ask):
+    text = ask([with_change(13)], FakeBuses(), via="Thane")
+    assert "I found no way via Thane around that time." in text
+    assert "Leave 14:13, reach 14:41" in text
+
+
+def test_via_is_never_ignored_by_bus(ask):
+    text = ask([], FakeBuses([bus(5, 30)]), via="Thane", mode="bus")
+    assert text.startswith("I can only look for direct buses, not ones via Thane.")
+    assert "Bus 332" in text
+
+
+def test_via_one_of_the_ends_changes_nothing(ask):
+    text = ask([with_change(13)], FakeBuses(), via="Andheri")
+    assert "via" not in text
+
+
+def test_unknown_via_can_be_sent_again(ask, monkeypatch):
+    monkeypatch.setattr(
+        Stations, "find", lambda self, n, mode="any": None if n == "Atlantis" else Place((n,))
+    )
+    session = Session()
+    text = ask([with_change(13)], FakeBuses(), session, via="Atlantis")
+    assert '"Atlantis" to go through' in text
+    assert (session.question.origin, session.question.via) == ("Kanjur Marg", None)
+
+
+def test_via_is_remembered_for_the_same_trip_only():
+    def after(**changes) -> str | None:
+        session = Session()
+        session.add(question(), NOW)
+        blank = {"origin": None, "destination": None, "follow_up": True}
+        session.add(question(**blank | {"via": "Thane"}), NOW)
+        return session.add(question(**blank | changes), NOW).via
+
+    assert after(time={"type": "later", "value": None}) == "Thane"
+    assert after(mode="train") == "Thane"
+    assert after(origin="Andheri", destination="Kanjur Marg") == "Thane"  # the way back
+    assert after(via="Dadar") == "Dadar"
+    assert after(destination="Panvel") is None
+
+
+def test_a_landmark_uses_the_nearest_station_and_leaves_time_to_reach_it(ask):
+    # 3.2 km needs 25 minutes, so the 14:13 can't be caught
+    text = ask([with_change(13), with_change(30)], FakeBuses(), origin="Powai")
+    assert text.startswith(
+        "📍 Powai is about 3 km from Kanjur Marg, so allow about 25 min.\n\n🚆🚇"
+    )
+    assert "Leave 14:30" in text and "14:13" not in text
+    assert "Fastest" not in text  # the ride to the station is only an estimate
+
+
+def test_going_to_a_landmark(ask):
+    text = ask([with_change(13)], FakeBuses(), origin="Andheri", destination="Powai")
+    assert text.startswith("📍 Powai is about 3 km from Andheri")
+    assert "Leave 14:13" in text
+
+
+def test_arriving_at_a_landmark_by_a_time(ask):
+    # 25 minutes from the station: getting there at 15:00 is in time for 15:30, 15:10 is not
+    time = {"type": "arrive_by", "value": "15:30"}
+    found = [with_change(32), with_change(42)]
+    text = ask(found, FakeBuses(), origin="Andheri", destination="Powai", time=time)
+    assert "Leave 14:32, reach 15:00" in text and "14:42" not in text
+
+
+def test_a_quicker_bus_to_the_landmark_itself_is_the_answer(ask):
+    session = Session()
+    slow, quick = bus(5, 100), bus(5, 30)
+    trip_there = {"origin": "Andheri", "destination": "Powai"}
+    assert "Bus" not in ask([with_change(13)], FakeBuses([slow]), **trip_there)
+    assert "Bus 332" in ask([with_change(13)], FakeBuses([quick]), session, **trip_there)
+    # They can still ask for the trains
+    pressed = session.press("train")
+    text = plain(asyncio.run(orchestrator.answer(pressed, Stations(), session, NOW)))
+    assert "Leave 14:13" in text
+
+
+def test_places_beside_the_same_station_need_no_train(ask):
+    text = ask([], FakeBuses(), origin="Powai", destination="Vikhroli")
+    assert "Powai and Vikhroli are close together" in text
+    session = Session()
+    beside = {"origin": "Powai", "destination": "Vikhroli"}
+    assert "Bus 332" in ask([], FakeBuses([bus(5, 30)]), session, **beside)
+    assert "train" not in session.buttons
+
+
+def test_no_walk_to_another_station_on_the_way_to_a_landmark(ask):
+    walk_on = replace(with_change(13), walk_after=14)
+    text = ask([walk_on, with_change(18)], FakeBuses(), origin="Andheri", destination="Powai")
+    assert "14:13" not in text and "Leave 14:18" in text
+
+
+def test_the_station_nearer_to_the_landmark_can_win(ask, monkeypatch):
+    monkeypatch.setattr(Stations, "road_km", lambda self, spot, stop: 1 if stop == "Near" else 4)
+    far, near = (
+        replace(with_change(13), destination="Far"),
+        replace(with_change(15), destination="Near"),
+    )
+    text = ask([far, near], FakeBuses(), origin="Andheri", destination="Powai")
+    assert "about 1 km from Near" in text
+
+
+def test_next_train_from_a_landmark(ask, monkeypatch):
+    asked = []
+
+    async def departures(stops, when, count):
+        asked.append((stops, f"{when:%H:%M}"))
+        return [otp.Departure((None, "Central line"), "Thane", at(30))]
+
+    monkeypatch.setattr(otp, "departures", departures)
+    text = ask(
+        [], FakeBuses(), origin="Powai", destination=None, mode="train", intent="next_arrival"
+    )
+    assert text.startswith("📍 Powai is about 3 km from Kanjur Marg")
+    assert asked[-1] == (("Kanjur Marg",), "14:25")  # not Vikhroli's trains too

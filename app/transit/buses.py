@@ -19,6 +19,7 @@ from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
 
 from app.stops.bus_names import BusNames, side
+from app.stops.landmarks import Spot, km
 from app.stops.resolver import Stations
 from app.transit.otp import IST
 
@@ -29,6 +30,7 @@ LIVE_URL = "https://maps.reclaim.city/mumbai/rt/trip_updates.pb"
 KEEP_SECONDS = 30
 STALE_SECONDS = 120  # older live data must not be called live
 WALK = 3.5  # walking a km costs as much as riding this many
+WALKABLE_KM = 0.8  # in a straight line
 WALK_MINUTES = 13  # per km in a straight line
 SPEED_KMH = 15  # straight line between stops: median of 714 live buses, Thursday 3 pm
 LATE = timedelta(minutes=45)  # how far a live bus may be from its timetable
@@ -75,6 +77,12 @@ class Buses:
                 raise NoBusData("Run: uv run python -m pipeline.build_buses")
             self._db = sqlite3.connect(self._path)
             self._stops = dict(self._db.execute("SELECT id, name FROM stops"))
+            try:
+                rows = self._db.execute("SELECT id, lat, lon FROM stops")
+                self._at = {stop: (lat, lon) for stop, lat, lon in rows}
+            except sqlite3.OperationalError:
+                self._at = {}
+                log.warning("Bus stops near a place: run uv run python -m pipeline.build_buses")
             self._names = BusNames(list(self._stops.items()))
             [last] = self._db.execute("SELECT valid_until FROM meta").fetchone()
             self._last_day = datetime.strptime(last, "%Y%m%d").date()
@@ -98,15 +106,23 @@ class Buses:
         stops = self._names.find(name)
         return BusStops(dict.fromkeys(stops, 0.0)) if stops else None
 
-    def _open_for(self, day: datetime) -> sqlite3.Connection:
-        db = self._open()
-        if day.date() > self._last_day:
-            raise NoBusData(f"The bus timetable ended on {self._last_day}")
-        return db
+    def near(self, spot: Spot, within: float = WALKABLE_KM) -> dict[str, float]:
+        """Stop ID -> km in a straight line, for the stops near a place, nearest first."""
+        self._open()
+        away = {stop: km((spot.lat, spot.lon), at) for stop, at in self._at.items()}
+        return dict(sorted(((s, d) for s, d in away.items() if d <= within), key=lambda x: x[1]))
 
-    def direct(self, origin: BusStops, destination: BusStops, day: datetime) -> bool:
-        """Whether any bus goes from one to the other without a change."""
-        return bool(self._patterns(self._open_for(day), origin, destination))
+    def place(self, stop: str) -> tuple[str, float, float] | None:
+        """The name of a stop, and where it is."""
+        self._open()
+        return (self._stops[stop], *self._at[stop]) if stop in self._at else None
+
+    def by_name(self, stops: dict[str, float]) -> dict[str, BusStops]:
+        """The two sides of a road are two stops with one name."""
+        names: dict[str, dict[str, float]] = {}
+        for stop, away in stops.items():
+            names.setdefault(self._stops[stop], {})[stop] = away
+        return {name: BusStops(same) for name, same in names.items()}
 
     async def next(
         self,
@@ -118,7 +134,9 @@ class Buses:
         until: datetime | None = None,
     ) -> list[Bus]:
         """Direct buses from `start` on, soonest first. With `until`, those arriving by then."""
-        db = self._open_for(start)
+        db = self._open()
+        if start.date() > self._last_day:
+            raise NoBusData(f"The bus timetable ended on {self._last_day}")
         live = await self._updates()
         found: dict[str, Bus] = {}
         for pattern, (a, b) in self._patterns(db, origin, destination).items():

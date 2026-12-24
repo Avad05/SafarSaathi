@@ -22,6 +22,9 @@ class FakeStations:
     def find(self, name, mode="any"):
         return None if name == "Atlantis" else Place((f"metro:{name}",))
 
+    def near(self, name, mode="any"):
+        return None
+
     def name(self, stop, language):
         return stop.removeprefix("metro:")
 
@@ -38,6 +41,7 @@ def said(origin=None, destination=None, time="now", value=None, **changes) -> Qu
         "destination": destination,
         "mode": "any",
         "route": None,
+        "via": None,
         "time": {"type": time, "value": value},
         "follow_up": True,
     }

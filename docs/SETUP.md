@@ -47,6 +47,12 @@ Typed questions:
 uv run python -m eval.run_eval
 ```
 
+Backups for when Gemini is slow are optional: put a key from console.groq.com in `.env` as `GROQ_API_KEY`, and one from openrouter.ai as `OPENROUTER_API_KEY`. Groq allows only 100 questions a day, so test it on a few at a time:
+
+```powershell
+uv run python -m eval.run_eval --service groq --per-minute 6
+```
+
 Voice notes: record the 30 questions in `eval/questions/smoke.jsonl` as WhatsApp voice notes. Share the recording between the three of you, so there are different voices, and do some of them in a noisy place. Save each one from WhatsApp as `data/clips/01.ogg` for line 1, `02.ogg` for line 2, and so on. Then compare the two routes:
 
 ```powershell
@@ -65,10 +71,16 @@ uv run python -m eval.run_eval --clips data/clips --transcribe
    docker compose --profile otp up -d otp
    ```
 
-   Make the bus file, `data/buses.sqlite`. It takes about 25 seconds, and is needed again after every new download:
+   Make the bus file, `data/buses.sqlite`. It takes about 25 seconds, and is needed again after every new download. If yours is from before 24 December, make it again, or the bot can't find bus stops near a location:
 
    ```powershell
    uv run python -m pipeline.build_buses
+   ```
+
+   Make the lists of landmarks and of hospitals, police stations and other services (`data/places.csv` and `data/services.csv`), once. It takes about 10 seconds. If you made them before 24 December evening, make them again, or the bot finds no services:
+
+   ```powershell
+   uv run python -m pipeline.build_places
    ```
 
    Then start the bot:
@@ -79,7 +91,7 @@ uv run python -m eval.run_eval --clips data/clips --transcribe
 
 4. Open your bot in Telegram, press **Start**, and send it any question. It replies with your Telegram ID.
 5. Put the team's IDs in `.env`, separated by commas, as `TELEGRAM_TESTERS`. Stop the bot with Ctrl+C and start it again.
-6. Ask about trains, the metro or buses, typed or by voice, such as "When is the next train from Kanjurmarg to Kalyan".
+6. Ask about trains, the metro or buses, typed or by voice, such as "When is the next train from Kanjurmarg to Kalyan". Or share your location (📎, then Location) to see what is near you.
 
 The bot's picture is `docs/brand/bot.png`. Upload it by sending `/setuserpic` to @BotFather.
 

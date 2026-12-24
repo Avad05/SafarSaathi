@@ -6,6 +6,9 @@ from pydantic import BaseModel, Field
 
 Language = Literal["en", "hi", "mr"]
 Mode = Literal["any", "bus", "metro", "train"]
+Service = Literal[
+    "hospital", "police", "fire_station", "pharmacy", "toilet", "atm", "petrol", "all"
+]
 Intent = Literal[
     "next_arrival",
     "plan_trip",
@@ -28,7 +31,11 @@ class Query(BaseModel):
     intent: Intent
     origin: str | None = Field(description="Place name only, without case endings")
     destination: str | None = Field(description="Place name only, without case endings")
+    via: str | None = Field(description="A place they want to go through on the way")
     mode: Mode
+    service: Service | None = Field(
+        default=None, description="Only when they look for one of these nearby"
+    )
     route: str | None = Field(description="Bus route number or line name, if the user gave one")
     time: When
     follow_up: bool = Field(description="True if it only makes sense with the previous question")

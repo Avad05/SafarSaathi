@@ -17,8 +17,8 @@ MODES["any"] = MODES["train"] + MODES["metro"]
 
 PLAN = """
 query ($from: PlanLabeledLocationInput!, $to: PlanLabeledLocationInput!,
-       $when: PlanDateTimeInput!, $modes: PlanModesInput!, $first: Int, $last: Int) {
-  planConnection(origin: $from, destination: $to, dateTime: $when, modes: $modes,
+       $when: PlanDateTimeInput!, $modes: PlanModesInput!, $via: [PlanViaLocationInput!], $first: Int, $last: Int) {
+  planConnection(origin: $from, destination: $to, dateTime: $when, modes: $modes, via: $via,
                  first: $first, last: $last) {
     edges { node {
       start end
@@ -66,6 +66,7 @@ class Ride:
     arrives: datetime
     number: str | None = None  # train number
     stop: str = ""  # stop ID where we board
+    every: int | None = None  # minutes apart, if it has no fixed time
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,7 @@ class Departure:
     departs: datetime
     number: str | None = None
     stop: str = ""
+    every: int | None = None  # minutes apart, if it has no fixed time
 
 
 async def ask(query: str, **variables) -> dict:
@@ -161,12 +163,16 @@ async def journeys(
     mode: str = "any",
     arrive_by: bool = False,
     count: int = 5,
+    via: tuple[str, ...] = (),
 ) -> list[Journey]:
-    """Journeys between any of these stops, best first: soonest to arrive, or last to leave."""
+    """Journeys between any of these stops, best first: soonest to arrive, or last to leave.
+
+    With `via`, only those that stop at one of these on the way, on board or to change."""
 
     def location(stop_id: str) -> dict:
         return {"location": {"stopLocation": {"stopLocationId": stop_id}}}
 
+    through = [{"passThrough": {"label": "via", "stopLocationIds": list(via)}}] if via else None
     limit = {"last": count} if arrive_by else {"first": count}
     key = "latestArrival" if arrive_by else "earliestDeparture"
     pairs = [(a, b) for a in origins for b in destinations if a != b]
@@ -176,6 +182,7 @@ async def journeys(
                 PLAN,
                 **{"from": location(a), "to": location(b), "when": {key: when.isoformat()}},
                 modes={"transit": {"transit": [{"mode": m} for m in MODES[mode]]}},
+                via=through,
                 **limit,
             )
             for a, b in pairs

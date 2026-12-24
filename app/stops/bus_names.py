@@ -14,7 +14,10 @@ WORDS = {
     "चौक": "chowk", "नाका": "naka", "नगर": "nagar", "मार्ग": "marg", "रोड": "road",
     "हॉस्पिटल": "hospital", "अस्पताल": "hospital", "रुग्णालय": "hospital", "मार्केट": "market",
     "कॉलेज": "college", "स्कूल": "school", "शाळा": "school", "पूर्व": "e", "पश्चिम": "w",
-    "वेस्ट": "w", "ईस्ट": "e", "बीच": "beach", "चौपाटी": "chowpatty", "बीकेसी": "bkc",
+    "वेस्ट": "w", "ईस्ट": "e", "बीच": "beach", "चौपाटी": "chowpatty", "बीकेसी": "bkc", "सीएसएमटी": "csmt", "सीएसटी": "csmt",
+    "गार्डन": "garden", "कॉलनी": "colony", "कॉलोनी": "colony", "लाइन्स": "lines", "गामदेवी": "gaondevi",
+    "पायधुनी": "pydhonie", "वरळी": "worli", "वरली": "worli", "गेटवे": "gateway", "ऑफ": "of",
+    "इंडिया": "india",
     "जुहू": "juhu", "पवई": "powai", "सायन": "sion", "शीव": "sion", "आयआयटी": "iit", "आईआईटी": "iit",
 }  # fmt: skip
 SAME = {"stn": "station", "west": "w", "east": "e", "rd": "road", "hosp": "hospital"}
@@ -29,13 +32,16 @@ LETTERS = {letter: text + "a" for letter, text in LETTERS.items()}
 VOWELS = {
     "अ": "a", "आ": "a", "इ": "i", "ई": "i", "उ": "u", "ऊ": "u", "ए": "e", "ऐ": "ai", "ओ": "o",
     "औ": "au", "ऑ": "o", "ा": "a", "ि": "i", "ी": "i", "ु": "u", "ू": "u", "े": "e", "ै": "ai",
-    "ो": "o", "ौ": "au", "ॉ": "o", "ं": "n", "ँ": "n",
+    "ो": "o", "ौ": "au", "ॉ": "o", "ं": "n", "ँ": "n", "ृ": "ri", "ऋ": "ri", "ॅ": "a", "ॲ": "a",
+    "ऍ": "a",
 }  # fmt: skip
 SOUNDS = [
     ("ph", "f"), ("sh", "s"), ("ch", "1"), ("th", "t"), ("dh", "d"), ("bh", "b"), ("kh", "k"),
     ("gh", "g"), ("jh", "j"), ("ck", "k"), ("c", "k"), ("q", "k"), ("z", "j"), ("w", "v"),
     ("m", "n"), ("1", "c"),
 ]  # fmt: skip
+# On 343 real names and 1,525 invented ones, 0.6 found 160 and wrongly matched 129. This: 155 and 39
+ALIKE = 0.75
 MOST_NAMES = 25  # a word found in more names than this, such as "nagar", says too little
 
 
@@ -63,11 +69,14 @@ def sound(word: str) -> str:
 
 
 def alike(a: str, b: str) -> bool:
-    """Same consonants, and vowels not too different: कुलाबा is Colaba, not Club."""
-    if sound(a) != sound(b):
-        return False
-    a, b = (latin(w).replace("c", "k").replace("w", "v") for w in (a, b))
-    return SequenceMatcher(None, a, b).ratio() > 0.6
+    """Same consonants, and nearly the same vowels: कुलाबा is Colaba, not Club."""
+    return sound(a) == sound(b) and SequenceMatcher(None, _spoken(a), _spoken(b)).ratio() >= ALIKE
+
+
+def _spoken(word: str) -> str:
+    """Rough letters, with spellings that are said the same way made the same."""
+    word = re.sub(r"(.)\1+", r"\1", latin(word).replace("oo", "u").replace("ee", "i"))
+    return word.replace("c", "k").replace("w", "v").removesuffix("a")
 
 
 class BusNames:
@@ -82,7 +91,7 @@ class BusNames:
             for part in (name, re.sub(r"\(.*?\)", "", name), *name.split(";")):
                 joined = "".join(words(part))
                 self._joined.setdefault(joined, []).append(name)
-                self._heard.setdefault(sound(joined), []).append(name)
+                self._heard.setdefault(sound(joined), []).append((name, joined))
 
     def find(self, name: str) -> list[str]:
         """The stop IDs, or nothing if no name is close or too many are."""
@@ -90,7 +99,7 @@ class BusNames:
         names = self._joined.get("".join(asked)) or self._containing(asked)
         heard = sound("".join(asked))
         if not names and len(heard) > 3:
-            names = self._heard.get(heard)
+            names = [n for n, said in self._heard.get(heard, []) if alike("".join(asked), said)]
         if not names and (close := get_close_matches("".join(asked), self._joined, 1, 0.85)):
             names = self._joined[close[0]]
         return [stop for n in dict.fromkeys(names or []) for stop in self._stops[n]]

@@ -13,7 +13,11 @@ Voice notes: write the exact words spoken in "heard". For typed messages, "heard
 Intent:
 - next_arrival: when the next bus, metro or train comes, with or without a destination
 - plan_trip: how to get somewhere, how long it takes, which way is best
-- nearest_stop: which stop or station is close by
+- nearest_stop: which stop or station is close by. If they name the place it should be close to
+  ("bus stops near Powai"), that place is the origin. Also use it when they look for a hospital,
+  police station, fire station, pharmacy (chemist, medical store), toilet, ATM or petrol pump
+  close by, and put which one in "service". If they need help but don't say which, use all.
+  How to get to one particular hospital ("KEM Hospital") is plan_trip, with no service
 - set_reminder: asks to be reminded or told before a departure
 - service_alert: asks about delays, closures, strikes or whether a service is running
 - help: greetings, thanks, or asking what this service does
@@ -23,6 +27,9 @@ Places: copy the name in the script the user used, without endings such as -ह�
 or words such as "from" and "to". Keep words that tell two places apart ("Andheri West").
 Don't correct, translate or guess a place. If a place isn't mentioned, use null.
 
+Via: a place they want to pass through on the way ("via Thane", "ठाणे से होकर", "ठाणे मार्गे",
+"दादरवरून" when it is neither end). It is never the origin or the destination.
+
 Time: convert to 24-hour HH:MM. If no time is given, use now.
 
 Mode: "local", "लोकल" and "ट्रेन" are train. If no vehicle is mentioned, use any.
@@ -31,19 +38,24 @@ Examples
 
 दादरहून ठाण्याला पुढची लोकल कधी आहे?
 {"heard":null,"language":"mr","intent":"next_arrival","origin":"दादर","destination":"ठाणे",\
-"mode":"train","route":null,"time":{"type":"now","value":null},"follow_up":false}
+"via":null,"mode":"train","route":null,"time":{"type":"now","value":null},"follow_up":false}
 
 Bhai Kurla station se BKC kaise jau?
 {"heard":null,"language":"hi","intent":"plan_trip","origin":"Kurla station","destination":"BKC",\
-"mode":"any","route":null,"time":{"type":"now","value":null},"follow_up":false}
+"via":null,"mode":"any","route":null,"time":{"type":"now","value":null},"follow_up":false}
 
 I need to be in Vashi by 9 am, starting from Chembur
 {"heard":null,"language":"en","intent":"plan_trip","origin":"Chembur","destination":"Vashi",\
-"mode":"any","route":null,"time":{"type":"arrive_by","value":"09:00"},"follow_up":false}
+"via":null,"mode":"any","route":null,"time":{"type":"arrive_by","value":"09:00"},"follow_up":false}
+
+दादर के पास अस्पताल कहाँ है?
+{"heard":null,"language":"hi","intent":"nearest_stop","origin":"दादर","destination":null,\
+"via":null,"mode":"any","service":"hospital","route":null,"time":{"type":"now","value":null},\
+"follow_up":false}
 
 और मेट्रो से?
 {"heard":null,"language":"hi","intent":"plan_trip","origin":null,"destination":null,\
-"mode":"metro","route":null,"time":{"type":"now","value":null},"follow_up":true}
+"via":null,"mode":"metro","route":null,"time":{"type":"now","value":null},"follow_up":true}
 """
 
 # Added only when there is a previous question
@@ -68,12 +80,18 @@ Previous question: {"language":"en","intent":"next_arrival","origin":"Sion","des
 "mode":"train","time":{"type":"depart_at","value":"18:00"}}
 New message: what about the one after that
 {"heard":null,"language":"en","intent":"next_arrival","origin":null,"destination":null,\
-"mode":"any","route":null,"time":{"type":"later","value":null},"follow_up":true}
+"via":null,"mode":"any","route":null,"time":{"type":"later","value":null},"follow_up":true}
 
 Previous question: {"language":"mr","intent":"plan_trip","origin":null,"destination":"वाशी",\
 "mode":"any","time":{"type":"now","value":null}}
 The bot then asked for the origin.
 New message: चेंबूर
 {"heard":null,"language":"mr","intent":"plan_trip","origin":"चेंबूर","destination":null,\
-"mode":"any","route":null,"time":{"type":"now","value":null},"follow_up":true}
+"via":null,"mode":"any","route":null,"time":{"type":"now","value":null},"follow_up":true}
+
+Previous question: {"language":"en","intent":"plan_trip","origin":"Andheri","destination":"Panvel",\
+"via":null,"mode":"any","time":{"type":"now","value":null}}
+New message: compare it with going via Dadar
+{"heard":null,"language":"en","intent":"plan_trip","origin":null,"destination":null,\
+"via":"Dadar","mode":"any","route":null,"time":{"type":"now","value":null},"follow_up":true}
 """

@@ -33,6 +33,7 @@ class FakeGemini:
             destination="Thane",
             mode="train",
             route=None,
+            via=None,
             time={"type": "now", "value": None},
             follow_up=False,
         )
@@ -106,10 +107,27 @@ def test_long_voice_notes_are_refused():
     assert "under 60 seconds" in reply
 
 
-def test_pin_is_recognised():
-    assert ask(FakeGemini(), location={"latitude": 19.1, "longitude": 72.8}) == [
-        "Pin received: 19.1, 72.8"
-    ]
+def test_a_pin_never_reaches_gemini_or_the_log(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    shared = []
+
+    async def fake_share(pin, language, stations, session):
+        shared.append((pin.lat, pin.lon, pin.name("en"), language))
+        return "Near you"
+
+    monkeypatch.setattr(channel, "share", fake_share)
+    gemini = FakeGemini()
+    here = {"latitude": 19.1234, "longitude": 72.8765}
+    assert ask(gemini, location=here) == ["Near you"]
+    assert ask(gemini, location=here, venue={"title": "Phoenix"}) == ["Near you"]
+    assert [name for *_, name, _ in shared] == ["Your location", "Phoenix"]
+    assert gemini.asked == [] and "19.1234" not in caplog.text
+
+
+def test_strangers_pins_are_not_looked_up(monkeypatch):
+    monkeypatch.setattr(channel, "share", None)
+    [reply] = ask(FakeGemini(), sender=99, location={"latitude": 19.1, "longitude": 72.8})
+    assert "Your Telegram ID is 99" in reply
 
 
 def test_groups_are_ignored():
@@ -280,3 +298,27 @@ def test_poll_asks_for_button_presses_and_handles_them(monkeypatch):
     assert pressed == ["a:later"]
     assert asked[0]["allowed_updates"] == ["message", "callback_query"]
     assert asked[1]["offset"] == 3
+
+
+def test_a_place_is_sent_as_a_map_with_directions(monkeypatch):
+    calls = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path.split("/")[-1], json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    telegram = Telegram(TOKEN, httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+    monkeypatch.setattr(
+        channel, "on_map", lambda *_: channel.OnMap("City Hospital", "Hospital", 19.1, 72.8)
+    )
+    press = {
+        "id": "1",
+        "data": "map:en:hospital:19.1,72.8",
+        "message": {"message_id": 5, "chat": {"id": TESTER, "type": "private"}},
+    }
+    asyncio.run(channel.handle_press(press, telegram, None, Sessions()))
+    assert [method for method, _ in calls] == ["answerCallbackQuery", "sendVenue"]
+    sent = calls[1][1]
+    assert (sent["title"], sent["latitude"]) == ("City Hospital", 19.1)
+    [[button]] = sent["reply_markup"]["inline_keyboard"]
+    assert button["url"].endswith("destination=19.1,72.8")

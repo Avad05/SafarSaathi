@@ -1,15 +1,64 @@
 """Fixed replies in three languages, filled in by code. No LLM writes any of this."""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from urllib.parse import quote_plus
 
-from app.replies.markup import bold, italic
+from app.replies.markup import bold, italic, link
 from app.stops.resolver import Stations
+from app.stops.services import Service
 from app.transit.buses import Bus
 from app.transit.otp import Departure, Journey, Ride
 from app.transit.railradar import Status
 
 TEXT = {
     "en": {
+        "near_live": "Times with nothing beside them are as per timetable.",
+        "on_time_short": "on time",
+        "early_short": "{n} min early",
+        "live_short": "live",
+        "tap_place": "Tap a place to see it on the map.",
+        "directions": "Directions",
+        "kind_train": "Train station",
+        "kind_metro": "Metro station",
+        "kind_bus": "Bus stop",
+        "on_foot": "{t} walk",
+        "btn_services": "🏥 Hospital, police",
+        "late_short": "{n} min late",
+        "emergency": "Emergency: call 112. Ambulance: 108",
+        "has_ward": "emergency ward",
+        "from_map": "From OpenStreetMap, which misses some places. Distances are estimates.",
+        "more_on_maps": "See more on Google Maps",
+        "no_service": "I found none within 5 km on our map.",
+        "hospital": "Hospital",
+        "police": "Police station",
+        "fire_station": "Fire station",
+        "pharmacy": "Pharmacy",
+        "toilet": "Public toilet",
+        "atm": "ATM",
+        "petrol": "Petrol pump",
+        "all": "hospital or police",
+        "every": "every {n} min",
+        "access_pin": "The location you sent is about {far} from {station}, so allow about {t}.",
+        "near_you": "Near you",
+        "near": "Near {x}",
+        "by_auto": "{far}, about {t} by auto",
+        "no_more": "No departures in the next few hours.",
+        "where_to": 'Where do you want to go? Send a place, such as "Dadar".',
+        "share": "Share your location and I will show what is near you: tap 📎, then Location. Or send a place name.",
+        "nothing_near": "I know no station or bus stop near there. I cover Mumbai, Thane, Navi Mumbai and the suburban train lines.",
+        "access": "{x} is about {far} from {station}, so allow about {t}.",
+        "too_near": "{a} and {b} are close together, so there is no train to take. Walk, or take a bus or an auto.",
+        "metres": "{n} m",
+        "km": "{n} km",
+        "via": "via {x}",
+        "via_later": "Going via {x} gets you there {t} later.",
+        "via_same": "Both ways get you there at the same time.",
+        "via_leave": "Going via {x}, you need to leave {t} earlier.",
+        "via_best": "The fastest way I found already goes via {x}.",
+        "no_via": "I found no way via {x} around that time. This is the best way without it.",
+        "via_bus": "I can only look for direct buses, not ones via {x}.",
+        "unknown_via": 'I couldn\'t find a station called "{name}" to go through. Try again, such as "via Thane".',
         "option": "Option {n}",
         "leave": "Leave {a}, reach {b}",
         "get_off": "Get off at {x}, {t}",
@@ -47,7 +96,7 @@ TEXT = {
         "miss": "This train is late, so you may miss the change.",
         "way_back": "These leave after you would arrive, at {t}. For another time, tell me when.",
         "heard": "You said: {text}",
-        "ask_origin": 'Where are you starting from? Send a station name, such as "Dadar".',
+        "ask_origin": "Where are you starting from? Send a station or place, or share your location with 📎.",
         "ask_destination": 'Where are you going? Send a station name, such as "Thane".',
         "unknown": 'I couldn\'t find a train or metro station called "{name}". Please send the name again.',
         "same": "Those are the same place. Where are you going?",
@@ -70,6 +119,52 @@ TEXT = {
         "help": 'Ask me about trains, the metro or buses, such as "next train from Dadar to Thane".',
     },
     "hi": {
+        "near_live": "जिनके आगे कुछ नहीं लिखा, वे समय टाइमटेबल के अनुसार हैं।",
+        "on_time_short": "समय पर",
+        "early_short": "{n} मिनट पहले",
+        "live_short": "लाइव",
+        "tap_place": "नक्शे पर देखने के लिए जगह दबाएँ।",
+        "directions": "रास्ता देखें",
+        "kind_train": "रेलवे स्टेशन",
+        "kind_metro": "मेट्रो स्टेशन",
+        "kind_bus": "बस स्टॉप",
+        "on_foot": "पैदल {t}",
+        "btn_services": "🏥 अस्पताल, पुलिस",
+        "late_short": "{n} मिनट देरी",
+        "emergency": "आपातकाल: 112 पर कॉल करें। एम्बुलेंस: 108",
+        "has_ward": "इमरजेंसी वॉर्ड",
+        "from_map": "जानकारी OpenStreetMap से है, इसमें कुछ जगहें छूटी हो सकती हैं। दूरी अंदाज़े से है।",
+        "more_on_maps": "Google Maps पर और देखें",
+        "no_service": "हमारे नक्शे पर 5 किमी के अंदर कोई नहीं मिला।",
+        "hospital": "अस्पताल",
+        "police": "पुलिस स्टेशन",
+        "fire_station": "दमकल केंद्र",
+        "pharmacy": "दवा की दुकान",
+        "toilet": "सार्वजनिक शौचालय",
+        "atm": "ATM",
+        "petrol": "पेट्रोल पंप",
+        "all": "अस्पताल, पुलिस",
+        "every": "हर {n} मिनट में",
+        "access_pin": "आपकी भेजी लोकेशन से {station} स्टेशन लगभग {far} दूर है। वहाँ के लिए लगभग {t} रखें।",
+        "near_you": "आपके पास",
+        "near": "{x} के पास",
+        "by_auto": "{far}, ऑटो से लगभग {t}",
+        "no_more": "अगले कुछ घंटों में कुछ नहीं है।",
+        "where_to": "आपको कहाँ जाना है? जगह का नाम भेजें, जैसे “दादर”।",
+        "share": "अपनी लोकेशन भेजें, मैं बताऊँगा कि आस-पास क्या है: 📎 दबाएँ, फिर Location। या किसी जगह का नाम भेजें।",
+        "nothing_near": "वहाँ पास में मुझे कोई स्टेशन या बस स्टॉप नहीं मिला। मैं मुंबई, ठाणे, नवी मुंबई और लोकल ट्रेन की लाइनों की जानकारी देता हूँ।",
+        "access": "{x} से {station} स्टेशन लगभग {far} दूर है। वहाँ के लिए लगभग {t} रखें।",
+        "too_near": "{a} और {b} पास-पास हैं, इसलिए ट्रेन की ज़रूरत नहीं। पैदल, बस या ऑटो से जाएँ।",
+        "metres": "{n} मीटर",
+        "km": "{n} किमी",
+        "via": "{x} होकर",
+        "via_later": "{x} होकर जाने पर {t} देर से पहुँचेंगे।",
+        "via_same": "दोनों रास्तों से एक ही समय पर पहुँचेंगे।",
+        "via_leave": "{x} होकर जाने के लिए {t} पहले निकलना होगा।",
+        "via_best": "सबसे तेज़ रास्ता {x} होकर ही जाता है।",
+        "no_via": "उस समय के आसपास {x} होकर कोई रास्ता नहीं मिला। उसके बिना सबसे अच्छा रास्ता यह है।",
+        "via_bus": "मैं सिर्फ़ सीधी बसें देख सकता हूँ, {x} होकर जाने वाली नहीं।",
+        "unknown_via": "रास्ते के लिए “{name}” नाम का कोई स्टेशन नहीं मिला। फिर से लिखें, जैसे “ठाणे होकर”।",
         "option": "विकल्प {n}",
         "leave": "{a} बजे निकलें, {b} बजे पहुँचें",
         "get_off": "{x} पर उतरें, {t}",
@@ -107,7 +202,7 @@ TEXT = {
         "miss": "यह ट्रेन देरी से है, इसलिए अगली ट्रेन छूट सकती है।",
         "way_back": "ये गाड़ियाँ आपके पहुँचने ({t}) के बाद की हैं। किसी और समय के लिए समय बताएँ।",
         "heard": "आपने कहा: {text}",
-        "ask_origin": "आप कहाँ से जा रहे हैं? स्टेशन का नाम भेजें, जैसे “दादर”।",
+        "ask_origin": "आप कहाँ से जा रहे हैं? स्टेशन या जगह का नाम भेजें, या 📎 से अपनी लोकेशन भेजें।",
         "ask_destination": "आपको कहाँ जाना है? स्टेशन का नाम भेजें, जैसे “ठाणे”।",
         "unknown": "मुझे “{name}” नाम का कोई ट्रेन या मेट्रो स्टेशन नहीं मिला। कृपया नाम फिर से भेजें।",
         "same": "दोनों जगह एक ही हैं। आपको कहाँ जाना है?",
@@ -128,6 +223,52 @@ TEXT = {
         "help": "ट्रेन, मेट्रो या बस के बारे में पूछें, जैसे “दादर से ठाणे की अगली ट्रेन”।",
     },
     "mr": {
+        "near_live": "ज्यांच्यापुढे काही लिहिलेले नाही, त्या वेळा वेळापत्रकानुसार आहेत.",
+        "on_time_short": "वेळेवर",
+        "early_short": "{n} मिनिटे लवकर",
+        "live_short": "लाइव्ह",
+        "tap_place": "नकाशावर पाहण्यासाठी ठिकाणावर दाबा.",
+        "directions": "मार्ग पहा",
+        "kind_train": "रेल्वे स्थानक",
+        "kind_metro": "मेट्रो स्थानक",
+        "kind_bus": "बस स्टॉप",
+        "on_foot": "चालत {t}",
+        "btn_services": "🏥 रुग्णालय, पोलीस",
+        "late_short": "{n} मिनिटे उशीर",
+        "emergency": "आपत्कालीन: 112 वर कॉल करा. रुग्णवाहिका: 108",
+        "has_ward": "आपत्कालीन विभाग",
+        "from_map": "माहिती OpenStreetMap वरून आहे, त्यात काही ठिकाणे नसू शकतात. अंतरे अंदाजे आहेत.",
+        "more_on_maps": "Google Maps वर आणखी पहा",
+        "no_service": "आमच्या नकाशावर 5 किमीच्या आत काही सापडले नाही.",
+        "hospital": "रुग्णालय",
+        "police": "पोलीस स्टेशन",
+        "fire_station": "अग्निशमन केंद्र",
+        "pharmacy": "औषधांचे दुकान",
+        "toilet": "सार्वजनिक शौचालय",
+        "atm": "ATM",
+        "petrol": "पेट्रोल पंप",
+        "all": "रुग्णालय, पोलीस",
+        "every": "दर {n} मिनिटांनी",
+        "access_pin": "तुम्ही पाठवलेल्या लोकेशनपासून {station} स्थानक सुमारे {far} दूर आहे. त्यासाठी सुमारे {t} ठेवा.",
+        "near_you": "तुमच्या जवळ",
+        "near": "{x} जवळ",
+        "by_auto": "{far}, रिक्षाने सुमारे {t}",
+        "no_more": "पुढील काही तासांत काही नाही.",
+        "where_to": "तुम्हाला कुठे जायचे आहे? ठिकाणाचे नाव पाठवा, उदा. “दादर”.",
+        "share": "तुमचे लोकेशन पाठवा, जवळ काय आहे ते मी सांगेन: 📎 दाबा, मग Location. किंवा ठिकाणाचे नाव पाठवा.",
+        "nothing_near": "तिथे जवळ मला स्थानक किंवा बस स्टॉप सापडला नाही. मी मुंबई, ठाणे, नवी मुंबई आणि लोकल ट्रेनच्या मार्गांची माहिती देतो.",
+        "access": "{x} पासून {station} स्थानक सुमारे {far} दूर आहे. त्यासाठी सुमारे {t} ठेवा.",
+        "too_near": "{a} आणि {b} जवळजवळ आहेत, त्यामुळे ट्रेनची गरज नाही. चालत, बसने किंवा रिक्षाने जा.",
+        "metres": "{n} मीटर",
+        "km": "{n} किमी",
+        "via": "{x} मार्गे",
+        "via_later": "{x} मार्गे गेल्यास {t} उशिरा पोहोचाल.",
+        "via_same": "दोन्ही मार्गांनी एकाच वेळी पोहोचाल.",
+        "via_leave": "{x} मार्गे जाण्यासाठी {t} आधी निघावे लागेल.",
+        "via_best": "सर्वात जलद मार्ग {x} वरूनच जातो.",
+        "no_via": "त्या वेळेच्या आसपास {x} मार्गे जाणारा मार्ग सापडला नाही. त्याशिवाय सर्वात चांगला मार्ग हा आहे.",
+        "via_bus": "मी फक्त थेट बस पाहू शकतो, {x} मार्गे जाणाऱ्या नाही.",
+        "unknown_via": "वाटेतील “{name}” नावाचे स्थानक सापडले नाही. पुन्हा लिहा, उदा. “ठाणे मार्गे”.",
         "option": "पर्याय {n}",
         "leave": "{a} वाजता निघा, {b} वाजता पोहोचा",
         "get_off": "{x} येथे उतरा, {t}",
@@ -165,7 +306,7 @@ TEXT = {
         "miss": "ही ट्रेन उशिरा आहे, त्यामुळे पुढची ट्रेन चुकू शकते.",
         "way_back": "या गाड्या तुम्ही पोहोचल्यानंतरच्या ({t}) आहेत. दुसऱ्या वेळेसाठी वेळ सांगा.",
         "heard": "तुम्ही म्हणालात: {text}",
-        "ask_origin": "तुम्ही कुठून निघणार आहात? स्थानकाचे नाव पाठवा, उदा. “दादर”.",
+        "ask_origin": "तुम्ही कुठून निघणार आहात? स्थानकाचे किंवा ठिकाणाचे नाव पाठवा, किंवा 📎 वापरून लोकेशन पाठवा.",
         "ask_destination": "तुम्हाला कुठे जायचे आहे? स्थानकाचे नाव पाठवा, उदा. “ठाणे”.",
         "unknown": "“{name}” नावाचे रेल्वे किंवा मेट्रो स्थानक सापडले नाही. कृपया नाव पुन्हा पाठवा.",
         "same": "दोन्ही ठिकाणे एकच आहेत. तुम्हाला कुठे जायचे आहे?",
@@ -196,7 +337,7 @@ EMOJI = {
     "faster": "⚡", "walk": "🚶", "miss": "⚠️", "cancelled": "❌", "way_back": "↩️",
     "bus": "🚌", "bus_board": "🚌", "bus_faster": "🚌",
     "heard": "🎤", "ask_origin": "📍", "ask_destination": "📍", "help": "👋", "off_topic": "🙏",
-    "unknown": "🔍", "unknown_stop": "🔍", "same": "🤔", "no_route": "😕", "no_bus": "😕",
+    "unknown": "🔍", "unknown_stop": "🔍", "unknown_via": "🔍", "access": "📍", "access_pin": "📍", "near_you": "📍", "emergency": "🆘", "more_on_maps": "🔎", "late_short": "🔴", "on_time_short": "🟢", "early_short": "🟡", "live_short": "🟢", "near_live": "🕒", "tap_place": "🗺️", "directions": "🧭", "no_service": "😕", "near": "📍", "share": "📍", "nothing_near": "😕", "where_to": "💬", "too_near": "🚶", "no_via": "😕", "same": "🤔", "no_route": "😕", "no_bus": "😕",
     "no_buses": "😕", "no_direct_bus": "😕", "down": "😕", "not_yet": "🚧",
 }  # fmt: skip
 TRAIN, METRO_TRAIN = "🚆", "🚇"
@@ -209,6 +350,12 @@ SHORT_NAMES = {
 
 TIME_TO_CHANGE = timedelta(minutes=2)  # needed when the first train is late
 DIVIDER = "─" * 14  # between options
+MAPS_WORDS = {"police": "police station", "fire_station": "fire station", "petrol": "petrol pump"}
+SERVICE_ICONS = {
+    "hospital": "🏥", "police": "👮", "fire_station": "🚒", "pharmacy": "💊", "toilet": "🚻",
+    "atm": "🏧", "petrol": "⛽",
+}  # fmt: skip
+VEHICLES = {"train": "🚆", "metro": "🚇", "bus": "🚌"}
 SHORT_WALK = 3  # minutes; shorter walks are not worth mentioning
 
 RAIL_LINES = {
@@ -259,6 +406,10 @@ def _towards(ride: Ride | Departure, stations: Stations, language: str) -> str:
     return _short(stations.translate(ride.towards, language))
 
 
+def _when(d: Departure, language: str) -> str:
+    return bold(say("every", language, n=d.every) if d.every else f"{d.departs:%H:%M}")
+
+
 def _line(
     ride: Ride | Departure, status: Status | None, stations: Stations, language: str
 ) -> list[str]:
@@ -271,6 +422,8 @@ def _line(
     )
     if status and status.platform:
         line += f", {say('platform', language, p=status.platform)}"
+    if isinstance(ride, Ride) and ride.every:
+        line += f", {say('every', language, n=ride.every)}"
     late = _delay(ride, status, language)
     return [line, late] if late else [line]
 
@@ -308,8 +461,11 @@ def _notes(
 
 
 def _length(time: timedelta, language: str) -> str:
-    hours, minutes = divmod(round(time.total_seconds() / 60), 60)
-    return say("hours" if hours else "minutes", language, h=hours, n=minutes)
+    total = round(time.total_seconds() / 60)
+    hours, minutes = divmod(total, 60)
+    if not hours or not minutes:
+        return say("minutes", language, n=total)
+    return say("hours", language, h=hours, n=minutes)
 
 
 def _late(train: Ride, statuses: dict[Ride | Departure, Status]) -> timedelta:
@@ -368,11 +524,13 @@ def journeys(
     arrive_by: bool = False,
     compared: bool = False,
     bus: Bus | None = None,
+    via: str | None = None,
 ) -> str:
     """Each way to get there as its own option, step by step, with its other times under it.
 
     `compared` means every way we know was looked at, so the first may be called the fastest.
     `bus` is a direct bus that gets there sooner.
+    `via` is the place the second way goes through, because they asked to compare it.
     """
 
     def name(english: str) -> str:
@@ -415,7 +573,7 @@ def journeys(
         for ride, same in zip(journey.rides, like.rides, strict=True):
             if ride.line != same.line:
                 parts.append(line_name(ride.line, language))
-            if ride.towards != same.towards:
+            if len(journey.rides) == 1 and ride.towards != same.towards:
                 parts.append(say("towards", language, x=_towards(ride, stations, language)))
         first = journey.rides[0]
         status, usual = statuses.get(first), statuses.get(like.rides[0])
@@ -447,7 +605,10 @@ def journeys(
             time = say("fastest" if quickest else "first", language, x=time)
         heading = f"{bold(time)}, {_changes(first, language)}"
         if len(routes) > 1:
-            heading = f"{bold(say('option', language, n=number))}\n{heading}"
+            label = say("option", language, n=number)
+            if via and number == 2:
+                label += f": {say('via', language, x=via)}"
+            heading = f"{bold(label)}\n{heading}"
         text = option(heading, first)
         if same:
             label = bold(say("earlier" if arrive_by else "later", language))
@@ -464,12 +625,156 @@ def journeys(
 
     vehicles = "".join(dict.fromkeys(vehicle(ride) for ride in best.rides))
     title = _title(f"{start} → {end}", best.rides[0].departs, now, language)
+    if via:
+        first, second = (_ends(way_there[0], statuses) for way_there in routes.values())
+        title += f"\n\n{_verdict(first, second, arrive_by, via, language)}"
     shown = [*found, faster] if faster else found
     notes = _notes([j.rides[0] for j in shown], statuses, cancelled, stations, language)
     apart = f"\n\n{DIVIDER}\n\n"
     start_with = apart if len(options) > 1 else "\n"
     text = f"{vehicles} {title}{start_with}{apart.join(options)}"
     return "\n\n".join([text, *([DIVIDER] if len(options) > 1 else []), *notes])
+
+
+def _far(km: float, language: str) -> str:
+    if km < 0.95:
+        return say("metres", language, n=max(50, round(km * 20) * 50))
+    return say("km", language, n=f"{round(km * 2) / 2:g}")
+
+
+@dataclass
+class Nearby:
+    """A station or bus stop near someone, with what leaves from it."""
+
+    name: str
+    km: float  # by road
+    takes: timedelta
+    on_foot: bool
+    found: list[Departure] | list[Bus]
+    kind: str = "bus"  # or train or metro
+    stop: str = ""  # stop ID
+    down: bool = False  # we couldn't look up the times
+
+
+def nearby(
+    place: str | None,  # None for the location they shared
+    around: list[Nearby],
+    statuses: dict[Ride | Departure, Status],
+    now: datetime,
+    stations: Stations,
+    language: str,
+) -> str:
+    """Short on purpose: one line for each departure, and no platforms or line names."""
+    title = _near_title(place, language)
+    blocks, live = [], False
+    for near in around:
+        head = f"{VEHICLES[near.kind]} {bold(_short(near.name))}"
+        if near.km > 0.05:  # not the station they asked about
+            head += f", {_away(near, language)}"
+        lines = [head]
+        for leaving in near.found:
+            towards, late, mark = leaving.towards, 0, ""
+            if isinstance(leaving, Bus):
+                mark = say("live_short", language) if leaving.live else ""
+                towards = f"{towards}, {TEXT[language]['bus'].format(r=leaving.route)}"
+            else:
+                towards = _towards(leaving, stations, language)
+                status = statuses.get(leaving)
+                if status and status.live:
+                    late = status.delay
+                    key = "late" if late > 1 else "early" if late < -1 else "on_time"
+                    mark = say(f"{key}_short", language, n=abs(late))
+            leaves = leaving.departs + timedelta(minutes=late)
+            every = getattr(leaving, "every", None)
+            time = bold(say("every", language, n=every) if every else f"{leaves:%H:%M}")
+            if leaves.date() != now.date():
+                time += f" ({say('tomorrow', language)})"
+            lines.append(f"{time} → {towards} {mark}".rstrip())
+            live = live or bool(mark)
+        if not near.found:
+            lines.append(say("down" if near.down else "no_more", language))
+        blocks.append("\n".join(lines))
+    note = italic(say("near_live" if live else "timetable", language))
+    body = f"\n\n{DIVIDER}\n\n".join(blocks)
+    return "\n\n".join([title, body, note, say("where_to", language)])
+
+
+def _near_title(place: str | None, language: str) -> str:
+    return bold(say("near", language, x=place) if place else say("near_you", language))
+
+
+def _away(near: Nearby, language: str) -> str:
+    time = _length(near.takes, language)
+    if near.on_foot:
+        return say("on_foot", language, t=time)
+    return say("by_auto", language, far=_far(near.km, language), t=time)
+
+
+def services_near(place: str | None, kinds: list[str], some: bool, language: str) -> str:
+    """The places themselves are buttons, so that each can be opened on the map."""
+    more = []
+    if len(kinds) == 1:
+        # "Near me" is worked out on their phone, so this gives nothing away
+        words = f"{MAPS_WORDS.get(kinds[0], kinds[0])} near {place or 'me'}"
+        url = f"https://www.google.com/maps/search/?api=1&query={quote_plus(words)}"
+        more = [link(say("more_on_maps", language), url)]
+    return "\n\n".join(
+        [
+            _near_title(place, language),
+            say("emergency", language),
+            say("tap_place" if some else "no_service", language),
+            italic(say("from_map", language)),
+            *more,
+        ]
+    )
+
+
+def service_label(away: float, service: Service, language: str) -> str:
+    """The distance first, because phones cut off the end of a long button."""
+    parts = [_far(away, language), service_name(service, language)]
+    if service.emergency:
+        parts.insert(1, say("has_ward", language))
+    return f"{SERVICE_ICONS[service.kind]} {' · '.join(parts)}"
+
+
+def service_name(service: Service, language: str) -> str:
+    return service.spot.name(language) or say(service.kind, language)
+
+
+def stop_label(near: Nearby) -> str:
+    return f"🗺️ {VEHICLES[near.kind]} {_short(near.name)}"
+
+
+def directions(lat: float, lon: float) -> str:
+    """Opens the way there from where they are, in their maps app."""
+    return f"https://www.google.com/maps/dir/?api=1&destination={lat},{lon}"
+
+
+def access(place: str | None, station: str, km: float, takes: timedelta, language: str) -> str:
+    """How far a landmark, or the location they shared, is from the station we used for it."""
+    far = _far(km, language)
+    return say(
+        "access" if place else "access_pin",
+        language,
+        x=place,
+        station=bold(_short(station)),
+        far=far,
+        t=_length(takes, language),
+    )
+
+
+def _verdict(
+    fastest: tuple[datetime, datetime],
+    asked: tuple[datetime, datetime],
+    arrive_by: bool,
+    via: str,
+    language: str,
+) -> str:
+    worse = _between(asked[0], fastest[0]) if arrive_by else _between(fastest[1], asked[1])
+    if worse <= timedelta(0):
+        return say("via_same", language)
+    key = "via_leave" if arrive_by else "via_later"
+    return say(key, language, x=via, t=bold(_length(worse, language)))
 
 
 def _faster_bus(bus: Bus, language: str) -> str:
@@ -498,13 +803,17 @@ def board(
     rows = []
     for d in found:
         line, *late = _line(d, statuses.get(d), stations, language)
-        rows.append("\n".join([f"{bold(f'{d.departs:%H:%M}')}  {line}", *late]))
+        rows.append("\n".join([f"{_when(d, language)}  {line}", *late]))
     notes = _notes(found, statuses, cancelled, stations, language)
     return "\n\n".join([f"{vehicles} {title}", "\n".join(rows), *notes])
 
 
-def buses(places: list[str], found: list[Bus], now: datetime, language: str) -> str:
-    """Buses of the same route and stops together, with all their times on one line."""
+def buses(
+    places: list[str], found: list[Bus], now: datetime, language: str, walk: bool = False
+) -> str:
+    """Buses of the same route and stops together, with all their times on one line.
+
+    `walk` says how far each stop is, for someone who shared their location."""
     places = [_short(place) for place in places]
     title = " → ".join(places) if len(places) == 2 else say("bus_board", language, a=places[0])
     if len(places) == 2:
@@ -517,9 +826,11 @@ def buses(places: list[str], found: list[Bus], now: datetime, language: str) -> 
     blocks = [_title(title, found[0].departs, now, language)]
     for (route, origin, way), same in groups.items():
         lines = [bold(say("bus", language, r=route)), f"{origin} → {way}"]
+        if walk and same[0].walk_before >= SHORT_WALK:
+            lines.insert(1, say("walk", language, n=same[0].walk_before, x=origin))
         if same[0].arrives:
             minutes = round((same[0].arrives - same[0].departs).total_seconds() / 60)
-            lines[1] += f", {say('ride', language, n=max(1, minutes))}"
+            lines[-1] += f", {say('ride', language, n=max(1, minutes))}"
         times = []
         for bus in same:
             time = f"{bus.departs:%H:%M}"

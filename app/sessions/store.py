@@ -6,13 +6,15 @@ Kept in memory only, never written to disk or logged. Restarting the bot forgets
 import asyncio
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
+from app.stops.landmarks import Spot
 from app.understanding.schema import Query, When
 
 KEEP_SECONDS = 600
-Button = Literal["later", "back", "bus", "train"]
+PIN_LASTS = timedelta(minutes=10)
+Button = Literal["later", "back", "bus", "train", "services"]
 
 
 @dataclass
@@ -24,6 +26,10 @@ class Session:
     arrives: datetime | None = None  # when the first trip we showed gets there
     not_before: datetime | None = None  # for the way back: they must get there first
     buttons: list[Button] = field(default_factory=list)  # that make sense after the last reply
+    places: list[tuple[str, str]] = field(default_factory=list)  # label, and what to show on a map
+    by_rail: bool = False
+    pin: Spot | None = None  # the location they shared, forgotten with the rest
+    pin_time: datetime | None = None
     reply_id: str | None = None  # so a button on an older reply is not taken for this one
     used: float = 0.0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # one message at a time
@@ -32,7 +38,7 @@ class Session:
         """What Gemini needs to know to understand a follow-up."""
         if not self.question:
             return None
-        fields = {"language", "intent", "origin", "destination", "mode", "time"}
+        fields = {"language", "intent", "origin", "destination", "via", "mode", "time"}
         text = f"Previous question: {self.question.model_dump_json(include=fields)}"
         if self.missing:
             text += f"\nThe bot then asked for the {self.missing}."
@@ -47,6 +53,10 @@ class Session:
                 "destination": new.destination or old.destination,
                 "mode": old.mode if new.mode == "any" else new.mode,
             }
+            same_trip = _is_way_back(new, old) or all(
+                getattr(new, end) in (None, getattr(old, end)) for end in ("origin", "destination")
+            )
+            changes["via"] = new.via or (old.via if same_trip or self.missing else None)
             if new.mode in ("any", "bus") and (self.missing or not (new.origin or new.destination)):
                 changes["route"] = new.route or old.route
             if new.time.type == "later" or self.missing:
@@ -65,25 +75,42 @@ class Session:
                 self.not_before = None
             self.question = new.model_copy(update=changes)
         else:
-            self.question = new
-            self.time_given = now
-            self.shown_until = self.arrives = self.not_before = None
+            self.start(new, now)
         self.missing = None
         return self.question
+
+    def start(self, new: Query, now: datetime) -> Query:
+        """A question that has nothing to do with the last one."""
+        self.question = new
+        self.time_given = now
+        self.missing = self.shown_until = self.arrives = self.not_before = None
+        return new
+
+    def share(self, pin: Spot, now: datetime) -> None:
+        self.pin, self.pin_time = pin, now
+
+    def is_near_pin(self, now: datetime) -> bool:
+        """Whether they are likely still where they shared their location."""
+        return self.pin is not None and now - self.pin_time < PIN_LASTS
 
     def press(self, button: Button) -> Query:
         """The follow-up a button stands for, as if they had asked it."""
         old = self.question
+        self.by_rail = button == "train"  # even if a bus is quicker
         if button == "train":
             # "any" in a follow-up keeps the last vehicle, so the bus has to go first
             self.question = old = old.model_copy(update={"mode": "any", "route": None})
         back = button == "back"
+        if button == "services":
+            nearby = {"intent": "nearest_stop", "service": "all", "destination": None}
+            return old.model_copy(update={**nearby, "heard": None, "follow_up": True})
         return Query(
             heard=None,
             language=old.language,
             intent=old.intent,
             origin=old.destination if back else None,
             destination=old.origin if back else None,
+            via=None,
             mode="bus" if button == "bus" else "any",
             route=None,
             time=When(type="later" if button == "later" else "now", value=None),

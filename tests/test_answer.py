@@ -23,12 +23,15 @@ RAIL = {
     "KLVA": ("Kalwa", "कलवा", "कळवा"),
     "DR": ("Dadar", "दादर", "दादर"),
     "DDR": ("Dadar", "दादर", "दादर"),
+    "ADH": ("Andheri", "अंधेरी", "अंधेरी"),
     "KHAR": ("Khar Road", "खार रोड", "खार रोड"),
     "KHAG": ("Kharghar", "खारघर", "खारघर"),
     "CSMT": ("Chhatrapati Shivaji Maharaj Terminus", "मुंबई सीएसएमटी", "मुंबई सीएसएमटी"),
 }
 METRO = {
     "versova": ("Versova", "वर्सोवा", "वर्सोवा"),
+    "andheri": ("Andheri", "अंधेरी", "अंधेरी"),
+    "andheri_west": ("Andheri West", "अंधेरी पश्चिम", "अंधेरी पश्चिम"),
     "csmt": ("CSMT", "सीएसएमटी", "सीएसएमटी"),
     "airport_road": ("Airport Road", "एयरपोर्ट रोड", "एअरपोर्ट रोड"),
     "csmia_t2": ("Airport Terminal 2", "हवाई अड्डा टर्मिनल 2", "विमानतळ टर्मिनल २"),
@@ -82,6 +85,7 @@ def table(rows: list[dict]) -> str:
         ("Dadar", ("rail:DR", "rail:DDR")),
         ("Khar", ("rail:KHAR",)),
         ("CSMT", ("rail:CSMT", "metro:csmt")),
+        ("Antheri", ("rail:ADH", "metro:andheri")),  # not Andheri West
         ("Kharghar", ("rail:KHAG",)),
         ("Airport T2", ("metro:csmia_t2",)),
         ("airport", ("metro:csmia_t2",)),
@@ -104,6 +108,7 @@ def query(origin="Kanjurmarg", destination="kalyan", **changes) -> Query:
         "destination": destination,
         "mode": "train",
         "route": None,
+        "via": None,
         "time": {"type": "now", "value": None},
         "follow_up": False,
     }
@@ -299,7 +304,7 @@ def test_a_faster_trip_today_beside_a_direct_train_tomorrow(monkeypatch, station
     found = [journey(900, 960), journey(30, 90, rides=2)]
     text = reply(monkeypatch, stations, query(), found)
     assert text.startswith("🚆 Kanjur Marg → Kalyan Junction (tomorrow)")
-    assert "Faster, with a change: (today)\n1 h 0 min, 1 change\nLeave 14:30" in text
+    assert "Faster, with a change: (today)\n60 min, 1 change\nLeave 14:30" in text
 
 
 def test_emojis_only_mark_known_replies():

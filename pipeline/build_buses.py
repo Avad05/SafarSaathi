@@ -22,7 +22,7 @@ NEAR_STATION_KM = 0.5
 
 TABLES = """
 CREATE TABLE meta (valid_until TEXT);
-CREATE TABLE stops (id TEXT PRIMARY KEY, name TEXT);
+CREATE TABLE stops (id TEXT PRIMARY KEY, name TEXT, lat REAL, lon REAL);
 CREATE TABLE near (station TEXT, stop TEXT, km REAL);
 CREATE TABLE patterns (id INTEGER PRIMARY KEY, route TEXT, towards TEXT);
 CREATE TABLE calls (stop TEXT, pattern INTEGER, seq INTEGER, km REAL);
@@ -76,7 +76,8 @@ def build(raw: Path, database: Path) -> None:
         [max(c["end_date"] for c in rows(feeds["bus"], "calendar.txt"))],
     )
     db.executemany(
-        "INSERT INTO stops VALUES (?, ?)", [(i, s["stop_name"].strip()) for i, s in stops.items()]
+        "INSERT INTO stops VALUES (?, ?, ?, ?)",
+        [(i, s["stop_name"].strip(), *at[i]) for i, s in stops.items()],
     )
     for feed in ("rail", "metro"):
         for station in rows(feeds[feed], "stops.txt"):

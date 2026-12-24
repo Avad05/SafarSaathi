@@ -8,7 +8,7 @@ from app.understanding import gemini
 from app.understanding.gemini import Audio, Gemini
 
 ANSWER = """{"heard": null, "language": "mr", "intent": "next_arrival", "origin": "अंधेरी",
-"destination": "चर्चगेट", "mode": "train", "route": null, "time": {"type": "now", "value": null},
+"destination": "चर्चगेट", "mode": "train", "route": null, "via": null, "time": {"type": "now", "value": null},
 "follow_up": false}"""
 
 

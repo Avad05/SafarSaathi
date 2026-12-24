@@ -3,6 +3,7 @@
     uv run python -m eval.run_eval                                      # typed, default model
     uv run python -m eval.run_eval --model gemini-helium
     uv run python -m eval.run_eval --questions eval/questions/follow_ups.jsonl
+    uv run python -m eval.run_eval --service groq --per-minute 5        # one of the backups
     uv run python -m eval.run_eval --clips data/clips                   # voice, one call
     uv run python -m eval.run_eval --clips data/clips --transcribe      # voice, two calls
 
@@ -27,10 +28,11 @@ from pathlib import Path
 
 from app.config import settings
 from app.sessions.store import Session
+from app.understanding import backups
 from app.understanding.gemini import TEXT_MODEL, Audio, Gemini
 from app.understanding.schema import Query
 
-FIELDS = ("language", "intent", "origin", "destination", "mode", "follow_up")
+FIELDS = ("language", "intent", "origin", "destination", "via", "mode", "service", "follow_up")
 
 
 class RateLimitCounter(logging.Handler):
@@ -43,7 +45,7 @@ class RateLimitCounter(logging.Handler):
 
 
 def same(field: str, expected, got) -> bool:
-    if field in ("origin", "destination"):
+    if field in ("origin", "destination", "via"):
         return (got.strip().lower() if got else None) in [e and e.lower() for e in expected]
     # A follow-up may repeat the previous vehicle: the merged question is the same
     return got in expected if isinstance(expected, list) else got == expected
@@ -53,7 +55,13 @@ def context(question: dict) -> str | None:
     """The previous question, if this one is a follow-up."""
     if "previous" not in question:
         return None
-    previous = {"heard": None, "route": None, "follow_up": False, **question["previous"]}
+    previous = {
+        "heard": None,
+        "route": None,
+        "via": None,
+        "follow_up": False,
+        **question["previous"],
+    }
     return Session(Query(**previous), missing=question.get("missing")).context()
 
 
@@ -92,8 +100,10 @@ async def ask(gemini: Gemini, question: dict, wait: float, vocabulary: list[str]
     except Exception as error:  # noqa: BLE001, one failed call must not lose the rest
         return {"question": question, "error": f"{type(error).__name__}: {error}"[:300]}
     seconds = time.monotonic() - started
-    expected = {"follow_up": False, **question}
-    checked = [f for f in FIELDS if "clip" not in question or f not in ("origin", "destination")]
+    expected = {"follow_up": False, "via": [None], "service": None, **question}
+    checked = [
+        f for f in FIELDS if "clip" not in question or f not in ("origin", "destination", "via")
+    ]
     checked += ["time_type"] if "time_type" in question else []
     wrong = [f for f in checked if not same(f, expected[f], query[f])]
     return {"question": question, "query": query, "wrong": wrong, "seconds": seconds}
@@ -101,7 +111,8 @@ async def ask(gemini: Gemini, question: dict, wait: float, vocabulary: list[str]
 
 async def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default=TEXT_MODEL)
+    parser.add_argument("--service", choices=("gemini", "groq", "openrouter"), default="gemini")
+    parser.add_argument("--model", help="default: the one the bot uses")
     parser.add_argument("--questions", type=Path, default=Path("eval/questions/smoke.jsonl"))
     parser.add_argument(
         "--per-minute", type=int, default=10, help="keep below the key's rate limit for the model"
@@ -112,8 +123,16 @@ async def main() -> None:
     if args.transcribe and not args.clips:
         parser.error("--transcribe needs --clips")
     sys.stdout.reconfigure(encoding="utf-8")
-    if not settings.gemini_free_key:
-        sys.exit("GEMINI_FREE_KEY is empty in .env")
+    if args.transcribe and args.service != "gemini":
+        parser.error("--transcribe is for Gemini only")
+    key, build, model = {
+        "gemini": ("gemini_free_key", Gemini, TEXT_MODEL),
+        "groq": ("groq_api_key", backups.groq, backups.GROQ_MODEL),
+        "openrouter": ("openrouter_api_key", backups.openrouter, backups.OPENROUTER_MODEL),
+    }[args.service]
+    args.model = args.model or model
+    if not getattr(settings, key):
+        sys.exit(f"{key.upper()} is empty in .env")
 
     lines = args.questions.read_text(encoding="utf-8").splitlines()
     questions = [json.loads(line) for line in lines if line.strip()]
@@ -124,12 +143,12 @@ async def main() -> None:
         if not questions:
             sys.exit(f"No clips found in {args.clips}")
     vocabulary = station_names() if args.transcribe else None
-    gemini, gap = Gemini(settings.gemini_free_key, args.model), 60 / args.per_minute
+    service, gap = build(getattr(settings, key), args.model), 60 / args.per_minute
     rate_limited = RateLimitCounter()
     logging.getLogger("httpx").setLevel(logging.INFO)
     logging.getLogger("httpx").addHandler(rate_limited)
     results = await asyncio.gather(
-        *(ask(gemini, q, i * gap, vocabulary) for i, q in enumerate(questions))
+        *(ask(service, q, i * gap, vocabulary) for i, q in enumerate(questions))
     )
 
     failed = [r for r in results if "error" in r]
@@ -139,7 +158,8 @@ async def main() -> None:
         print(
             f"  Rate-limited {rate_limited.count} times, so failures and times below are not fair."
         )
-        print("  See your limits at https://aistudio.google.com/rate-limit")
+        if args.service == "gemini":
+            print("  See your limits at https://aistudio.google.com/rate-limit")
     for r in failed:
         print(f"  FAILED {r['question']['text']}\n         {r['error']}")
     if not answered:

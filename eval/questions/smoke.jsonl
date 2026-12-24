@@ -30,3 +30,13 @@
 {"text": "तुम्ही काय मदत करू शकता?", "language": "mr", "intent": "help", "origin": [null], "destination": [null], "mode": "any"}
 {"text": "अंधेरीहून चर्चगेटला पुढची ट्रेन", "language": "mr", "intent": "next_arrival", "origin": ["अंधेरी"], "destination": ["चर्चगेट"], "mode": "train"}
 {"text": "दादरहून ठाण्याला ट्रेन", "language": "mr", "intent": ["next_arrival", "plan_trip"], "origin": ["दादर"], "destination": ["ठाणे"], "mode": "train"}
+{"text": "Kanjurmarg to Vashi via Thane by train", "language": "en", "intent": ["next_arrival", "plan_trip"], "origin": ["Kanjurmarg"], "destination": ["Vashi"], "via": ["Thane"], "mode": "train"}
+{"text": "कुर्ल्याहून ठाणे मार्गे पनवेलला कसं जायचं?", "language": "mr", "intent": "plan_trip", "origin": ["कुर्ला", "कुर्ल्या"], "destination": ["पनवेल"], "via": ["ठाणे"], "mode": "any"}
+{"text": "bus stops near Powai", "language": "en", "intent": "nearest_stop", "origin": ["Powai"], "destination": [null], "mode": "bus"}
+{"text": "दादर के पास मेट्रो स्टेशन कौन सा है", "language": "hi", "intent": "nearest_stop", "origin": ["दादर"], "destination": [null], "mode": "metro"}
+{"text": "पवईच्या जवळचं स्टेशन कोणतं", "language": "mr", "intent": "nearest_stop", "origin": ["पवई"], "destination": [null], "mode": "any"}
+{"text": "nearest police station", "language": "en", "intent": "nearest_stop", "origin": [null], "destination": [null], "mode": "any", "service": "police"}
+{"text": "is there a chemist near Vikhroli station", "language": "en", "intent": "nearest_stop", "origin": ["Vikhroli", "Vikhroli station"], "destination": [null], "mode": "any", "service": "pharmacy"}
+{"text": "yahan paas mein hospital kahan hai", "language": "hi", "intent": "nearest_stop", "origin": [null, "yahan"], "destination": [null], "mode": "any", "service": "hospital"}
+{"text": "जवळचं पोलीस स्टेशन कुठे आहे?", "language": "mr", "intent": "nearest_stop", "origin": [null], "destination": [null], "mode": "any", "service": "police"}
+{"text": "how do I get to KEM hospital from Thane", "language": "en", "intent": "plan_trip", "origin": ["Thane"], "destination": ["KEM hospital"], "mode": "any"}

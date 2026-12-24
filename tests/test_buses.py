@@ -132,6 +132,7 @@ def said(origin=None, destination=None, mode="bus", **changes) -> Query:
         "destination": destination,
         "mode": mode,
         "route": None,
+        "via": None,
         "time": {"type": "now", "value": None},
         "follow_up": False,
     }

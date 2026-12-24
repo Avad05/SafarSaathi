@@ -1,4 +1,4 @@
-"""The only file that talks to Gemini.
+"""The only file that talks to Gemini. The backups for when it is slow are in backups.py.
 
 Use the paid key for anything that arrived through WhatsApp. On the free tier Google may use what
 we send to improve its products, which WhatsApp's terms don't allow.

@@ -15,12 +15,14 @@ from secrets import token_hex
 import httpx
 
 from app.config import settings
-from app.orchestrator import answer
+from app.orchestrator import OnMap, answer, on_map, share
 from app.replies.markup import to_html
-from app.replies.render import say
+from app.replies.render import directions, say
 from app.sessions.store import Session, Sessions
+from app.stops.landmarks import pin
 from app.stops.resolver import Stations
-from app.understanding.gemini import Audio, Gemini
+from app.understanding.backups import Reader, bot_reader
+from app.understanding.gemini import Audio
 from app.understanding.schema import Query
 
 log = logging.getLogger(__name__)
@@ -29,6 +31,7 @@ API_URL = "https://api.telegram.org"
 WAIT_SECONDS = 50  # how long Telegram holds a request open when there is nothing new
 LONGEST_VOICE_NOTE = 60  # seconds
 TYPING_SECONDS = 4  # Telegram hides "typing..." after 5
+MAP = "map:"  # how the data of a button for a place starts
 BUTTONS_IN_A_ROW = 2  # a third would cut the words off on a phone
 Buttons = list[tuple[str, str]]  # label, and what Telegram sends us when it is pressed
 Reply = tuple[str, Buttons]
@@ -67,13 +70,30 @@ class Telegram:
         return body["result"]
 
     async def send_text(self, chat_id: int, text: str, buttons: Buttons = ()) -> None:
-        extra = {}
+        extra = {"link_preview_options": {"is_disabled": True}}
         if buttons:
             keys = [{"text": label, "callback_data": data} for label, data in buttons]
+            # Places have long names, so each gets a row of its own
+            places = [[key] for key in keys if key["callback_data"].startswith(MAP)]
+            keys = [key for key in keys if not key["callback_data"].startswith(MAP)]
             rows = [keys[i : i + BUTTONS_IN_A_ROW] for i in range(0, len(keys), BUTTONS_IN_A_ROW)]
+            rows = places + rows
             extra["reply_markup"] = {"inline_keyboard": rows}
         await self.call(
             "sendMessage", chat_id=chat_id, text=to_html(text), parse_mode="HTML", **extra
+        )
+
+    async def send_map(self, chat_id: int, place: OnMap, language: str) -> None:
+        """Telegram's own map, with the place marked. It can't draw a route, so there is a button."""
+        url = directions(place.lat, place.lon)
+        await self.call(
+            "sendVenue",
+            chat_id=chat_id,
+            latitude=place.lat,
+            longitude=place.lon,
+            title=place.title,
+            address=place.kind,
+            reply_markup={"inline_keyboard": [[{"text": say("directions", language), "url": url}]]},
         )
 
     async def download(self, voice: dict) -> Audio:
@@ -106,25 +126,36 @@ async def typing(telegram: Telegram, chat: int):
         task.cancel()
 
 
-async def reply_and_buttons(query: Query, stations: Stations, session: Session) -> Reply:
-    text = await answer(query, stations, session)
+def with_buttons(text: str, session: Session) -> Reply:
     session.reply_id = token_hex(4)
+    language = session.question.language if session.question else "en"
     return text, [
-        (say(f"btn_{name}", query.language), f"{session.reply_id}:{name}")
-        for name in session.buttons
+        *((label, f"{MAP}{language}:{code}") for label, code in session.places),
+        *((say(f"btn_{name}", language), f"{session.reply_id}:{name}") for name in session.buttons),
     ]
 
 
+async def reply_and_buttons(query: Query, stations: Stations, session: Session) -> Reply:
+    return with_buttons(await answer(query, stations, session), session)
+
+
+def spoken(message: dict, session: Session) -> str:
+    """A pin has no words: the language of this chat, or else of their phone."""
+    if session.question:
+        return session.question.language
+    phone = message["from"].get("language_code", "en")[:2]
+    return phone if phone in ("hi", "mr") else "en"
+
+
 async def reply_to(
-    message: dict, telegram: Telegram, gemini: Gemini, stations: Stations, sessions: Sessions
+    message: dict, telegram: Telegram, reader: Reader, stations: Stations, sessions: Sessions
 ) -> str | Reply:
     text, voice, chat = message.get("text"), message.get("voice"), message["chat"]["id"]
     if text and text.startswith("/start"):
         sessions.forget(chat)
         return WELCOME
-    if pin := message.get("location"):
-        return f"Pin received: {pin['latitude']}, {pin['longitude']}"
-    if not text and not voice:
+    location = message.get("location")
+    if not text and not voice and not location:
         return "I can read text, voice notes and location pins."
 
     # Google may use what we send with the free key, so only our own team's messages may go there
@@ -136,18 +167,25 @@ async def reply_to(
 
     session = sessions.get(chat)
     async with typing(telegram, chat), session.lock:  # wait for the question before it
+        if location:
+            # Never sent to Gemini, logged or saved
+            title = message.get("venue", {}).get("title")
+            spot = pin(location["latitude"], location["longitude"], title)
+            return with_buttons(
+                await share(spot, spoken(message, session), stations, session), session
+            )
         content = await telegram.download(voice) if voice else text
-        query = await gemini.understand(content, session.context())
+        query = await reader.understand(content, session.context())
         return await reply_and_buttons(query, stations, session)
 
 
 async def handle(
-    message: dict, telegram: Telegram, gemini: Gemini, stations: Stations, sessions: Sessions
+    message: dict, telegram: Telegram, reader: Reader, stations: Stations, sessions: Sessions
 ) -> None:
     if message["chat"]["type"] != "private":
         return
     try:
-        reply = await reply_to(message, telegram, gemini, stations, sessions)
+        reply = await reply_to(message, telegram, reader, stations, sessions)
     except Exception as error:  # noqa: BLE001, one bad message must not stop the bot
         reply = failed(error)
     await send(telegram, message["chat"]["id"], reply)
@@ -175,6 +213,9 @@ async def handle_press(
     if not message or message["chat"]["type"] != "private":
         return
     chat = message["chat"]["id"]
+    if press.get("data", "").startswith(MAP):
+        await show_map(press, telegram, stations)
+        return
     reply_id, _, button = press.get("data", "").partition(":")
     session = sessions.get(chat)
     async with session.lock:
@@ -200,7 +241,21 @@ async def handle_press(
     await send(telegram, chat, reply)
 
 
-async def poll(telegram: Telegram, gemini: Gemini, stations: Stations) -> None:
+async def show_map(press: dict, telegram: Telegram, stations: Stations) -> None:
+    """The buttons stay, so they can look at one place after another."""
+    language, _, code = press["data"].removeprefix(MAP).partition(":")
+    language = language if language in ("en", "hi", "mr") else "en"
+    place = on_map(code, language, stations)
+    try:
+        note = {} if place else {"text": say("old_button", language)}
+        await telegram.call("answerCallbackQuery", callback_query_id=press["id"], **note)
+        if place:
+            await telegram.send_map(press["message"]["chat"]["id"], place, language)
+    except TelegramError as error:
+        log.error("Could not show a map: %s", error)
+
+
+async def poll(telegram: Telegram, reader: Reader, stations: Stations) -> None:
     offset, running, sessions = 0, set(), Sessions()
     while True:
         try:
@@ -219,7 +274,7 @@ async def poll(telegram: Telegram, gemini: Gemini, stations: Stations) -> None:
         for update in updates:
             offset = update["update_id"] + 1  # tells Telegram we have this one
             if "message" in update:
-                work = handle(update["message"], telegram, gemini, stations, sessions)
+                work = handle(update["message"], telegram, reader, stations, sessions)
             elif "callback_query" in update:
                 work = handle_press(update["callback_query"], telegram, stations, sessions)
             else:
@@ -248,7 +303,10 @@ async def main() -> None:
             log.info("Running as @%s. Press Ctrl+C to stop", bot["username"])
             if not settings.telegram_tester_ids:
                 log.warning("TELEGRAM_TESTERS is empty, so nobody's questions will be answered")
-            await poll(telegram, Gemini(settings.gemini_free_key), stations)
+            reader = bot_reader()
+            names = [backup.name for backup in reader.backups]
+            log.info("Backups for Gemini: %s", ", ".join(names) or "none")
+            await poll(telegram, reader, stations)
         except TelegramError as error:
             hint = " Check TELEGRAM_TOKEN in .env" if error.status in (401, 404) else ""
             sys.exit(f"Telegram refused: {error}.{hint}")

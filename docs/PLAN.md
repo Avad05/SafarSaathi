@@ -63,7 +63,7 @@ What this means for us:
 
   | Key | Used for | Cost |
   |---|---|---|
-  | Free | Simulator, prompt work, our own evaluation questions and clips | Free, with daily limits |
+  | Free | Telegram testing by our own team, prompt work, our own evaluation questions and clips | Free, with daily limits |
   | Paid | Everything that arrives through WhatsApp, and all testing with commuters | Prepaid, usually $5 minimum |
 
 - **Age.** Gemini's terms don't allow apps aimed at under-18s. Say in the welcome message that the service is for adults.
@@ -140,7 +140,7 @@ Only `at-station`, `upcoming` and `departed` trains count as live. `scheduled` m
 ```
 WhatsApp ──► Cloud API ──► POST /webhook ─┐
                                           ├─► Orchestrator ─► Reply templates ─► WhatsApp
-Web simulator ──────────► POST /sim ──────┘      │                 (en / hi / mr)
+Telegram ◄── we ask it for new messages ──┘      │                 (en / hi / mr)
                                                  │
           ┌──────────────────────────────┬───────┴────────┬──────────────┐
           ▼                              ▼                ▼              ▼
@@ -153,7 +153,7 @@ Web simulator ──────────► POST /sim ──────┘ 
                                                                  feed
 ```
 
-**The web simulator** is a one-page chat UI that uses the same orchestrator. It lets us build before WhatsApp is ready, test without using up free messages, and still demo if WhatsApp or the college network fails.
+**No web simulator** (decided on 24 December). Telegram already lets us build and demo without WhatsApp. If the college network fails, we show the recorded video.
 
 ### Stack
 
@@ -178,6 +178,15 @@ Gemini models accept audio as well as text, so a voice note can go straight in a
 | `gemini-transcribe-1` | about $0.003 per minute of audio | | Fallback for voice, see below. Beta API only **[tested]** |
 
 All three have a free tier. The estimates assume about 1,500 input and 200 output tokens per query; thinking tokens would add to that. Prices are from December 2026, so check them again before paying. Run the evaluation on both text models and keep the cheaper one that meets the targets.
+
+**Backups** (built on 24 December, `app/understanding/backups.py`). On that day Gemini gave no answer within 10 s to about 1 in 7 questions. The backups get the same instructions and return the same JSON. If one names a place the user didn't write, its answer is thrown away.
+
+| Service | Model | Limits | What it does with our messages |
+|---|---|---|---|
+| Groq | `qwen/qwen3.8-27b`, and `whisper-large-v3` for voice | Free: 10 a minute, 100 a day per model | [Not kept by default](https://console.groq.com/docs/your-data), but may be logged for up to 30 days to look into faults or abuse. Switch on "Zero Data Retention" in its settings before commuters use the bot **[checked]** |
+| OpenRouter | `google/gemma-4-31b-it`, typed messages only | Needs credit. Its free models were too slow or busy **[tested]** | We ask only for companies that keep nothing |
+
+`gpt-oss-120b` was quick on both, but it lost a place in about 1 of 4 short Hindi "via" questions.
 
 ### Voice: two routes to compare
 
@@ -211,6 +220,7 @@ Agree these first. They let three people work in parallel.
   "origin": "text as the user said it, or null",
   "destination": "text or null",
   "mode": "any | bus | metro | train",
+  "via": "a place to go through, or null",
   "route": "e.g. 332, or null",
   "time": { "type": "now | depart_at | arrive_by | later", "value": "HH:MM or null" },
   "follow_up": false
@@ -258,15 +268,15 @@ Give `plan` a stop ID whenever we know the stop. A map point near Dadar station 
 ```
 app/
   main.py            FastAPI app
-  channels/          telegram.py, whatsapp.py, simulator.py
-  understanding/     schema.py, prompt.py, gemini.py
+  channels/          telegram.py, whatsapp.py
+  understanding/     schema.py, prompt.py, gemini.py, backups.py
   stops/             resolver.py
   transit/           otp.py, freshness.py, fallback.py
   replies/           render.py, with the text in 3 languages
   sessions/          store.py, reminders.py
   orchestrator.py
 pipeline/            download, validate, load, build aliases, build OTP graph
-otp/                 build-config.json, router-config.json
+otp/                 build-config.json, router-config.json, interchanges.csv
 eval/                questions/*.jsonl, clips/, run_eval.py
 tests/
 docs/                PLAN.md, SETUP.md, SPRINT0.md
@@ -312,18 +322,19 @@ Answer the questions that could sink the project before writing features.
 ### Sprint 1: conversation (4 – 17 Jan)
 
 - [x] Telegram bot: text, voice notes and pins
-- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages. Not yet: trips that mix bus and train, "did you mean" buttons
+- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages. Not yet: trips that mix bus and train
 - [ ] A fluent speaker checks every Hindi and Marathi reply in `app/replies/render.py`
 - [ ] WhatsApp, by 31 January: webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
-- [ ] Web simulator
 - [ ] Gemini understanding with a few-shot prompt in 3 languages, including Hinglish and Romanised Marathi
 - [x] Sessions, help, polite refusal of off-topic questions
 - [ ] Language menu
 - [ ] First 150 evaluation questions. The scoring script is ready
-- [ ] Deal with slow Gemini replies: some take about 9 s, so send "one moment" after 4 s, or try again
+- [x] Deal with slow Gemini replies: "typing…" shows until the answer. If Gemini fails, or takes over 3 s (5 s for voice), Groq is asked too, then OpenRouter, and the first answer wins
+- [x] Refuse a place that isn't in the message (`app/understanding/check.py`), whichever AI named it. Another AI is asked, and if none does better, the bot asks for the place. Gemini once invented one for "CSMT to Juhu Beach"
+- [ ] Tune the backups on real voice notes: Groq's Whisper heard "Antheri" in our one computer-spoken clip
 - [ ] Run `uv run python -m eval.check_buses` at different hours, above all at rush hour, and note the speeds. Averages only, not positions
 
-**Done when:** "अंधेरीहून चर्चगेटला जायचंय, पुढची ट्रेन कधी?" returns the correct JSON on Telegram and in the simulator.
+**Done when:** "अंधेरीहून चर्चगेटला जायचंय, पुढची ट्रेन कधी?" returns the correct JSON on Telegram.
 
 ### Sprint 2: stops and routing (18 – 31 Jan)
 
@@ -333,10 +344,14 @@ Answer the questions that could sink the project before writing features.
 - [x] Replies that answer first: at most two options, kept apart, each as simple steps with its later times under it. "Fastest" is said only when trains, metro and direct buses were all compared
 - [x] Walking times corrected at Andheri, Dadar and CSMT, where the planner took people the long way round (`otp/interchanges.csv`)
 - [ ] Time those three walks on the spot. Also check Mankhurd: the planner says 28 minutes between the train and metro stations, which are 123 m apart across the highway, and we found no proof of a shorter way
+- [x] "Via Thane", in a question or a follow-up: that way is compared with the fastest one, in one reply. Trains and metro only; for buses the bot says it can't
 - [x] Buttons under each answer: later trips, way back, by bus, by train or metro. They need no Gemini. WhatsApp allows 3 per message, which is the most we show
 - [ ] **Correct the bus times** in OTP using the recorded speeds, before the graph is built. Check that 10 peak-hour bus trips take about as long as Google Maps says
+- [x] Metro lines that only have "a train every N minutes" in the data (2A, 2B, 3, 7/9, Navi Mumbai): the bot says "every 7 min". The planner left them off departure lists and made up a train for every minute (`app/transit/metro.py`)
+- [ ] Check those gaps between metro trains at a station or two
 - [ ] Treat stations with several stops, such as Dadar, as one place
-- [ ] Stop resolver with "did you mean" buttons
+- [x] Places people name instead of a station: "Kanjur", "Powai", "Gateway of India", from 8,000 names on the map. The bot decides by itself and says which station it used and how far it is. No "did you mean" buttons (decided on 24 December): they make people stop and choose
+- [ ] Check the 30 or so nicknames in `app/stops/landmarks.py` and `resolver.py`, and add any that are missing
 - [ ] Next arrivals and trip plans from OTP; reply templates in 3 languages
 - [ ] Rank by total time, transfers, then walking. Done for "next train": direct trains first, then a trip with a change if it arrives at least 10 minutes sooner
 
@@ -357,7 +372,10 @@ Answer the questions that could sink the project before writing features.
 
 ### Sprint 4: pins, reminders, alerts (15 – 28 Feb)
 
-- [ ] Location pin to nearest stops with next departures
+- [x] Location pin to nearest stops with next departures, ahead of schedule: the nearest train station, metro station and bus stop, one short line for each departure, with only what they have time to reach. A pin also answers "Where are you starting from?", and "here" means the pin for 10 minutes. It is kept in memory only, and Gemini sees just the words "my location"
+- [x] Essential services nearby: hospitals, police and fire stations, pharmacies, toilets, ATMs and petrol pumps, by a button under the pin's reply or by asking ("nearest police station"). From OpenStreetMap, and always 112 first
+- [x] Each place, station and bus stop near a pin is a button that sends it on Telegram's own map, with a Directions button. Telegram can't draw a route in the chat; a page that opens inside Telegram could, once we have a server with HTTPS
+- [ ] Look for missing services: the map has no police station near Kalyan or in Kanjurmarg. Add them to OpenStreetMap, where they help everyone, then build the list again
 - [ ] Reminders, including encryption and deletion of the phone number
 - [ ] Metro service alerts
 - [ ] Privacy notice, "delete my data" command, rate limit per user
@@ -374,7 +392,7 @@ Feature freeze on 1 March: only bug fixes after that. Finish writing the evaluat
 - [ ] Join up the sections written in each sprint
 - [ ] Replace "expected results" with measured ones; fix the points in section 2.4
 - [ ] Record a backup demo video
-- [ ] Rehearse the viva with the demo running on the simulator only
+- [ ] Rehearse the viva with the demo running on Telegram, and once with only the backup video
 
 ---
 
@@ -395,7 +413,7 @@ Rules that keep the numbers honest:
 - Whoever writes the prompt doesn't write the test questions. No test question may appear in the prompt.
 - With 200 questions per language, results are accurate to about ±3.5 points; with 100, about ±5. Fewer than 200 can't show a real gap between 93% and 90%.
 - Compare against a baseline (keyword matching with RapidFuzz and no LLM). It shows what the LLM adds.
-- Try it with 10–15 commuters, including some elderly ones. The test number allows only 5 phones, so use the simulator or register a real number.
+- Try it with 10–15 commuters, including some elderly ones. The test number allows only 5 phones, so use Telegram or register a real number.
 
 ---
 
@@ -418,16 +436,16 @@ Everyone writes 200 evaluation questions. Work on branches, merge through pull r
 | Risk | Likelihood | What we do |
 |---|---|---|
 | Bus timetable is too optimistic, so trip plans are wrong | High | Correct the times from recorded speeds; use live times when there are any; say "about" |
-| Gemini is sometimes slower than our 5 s target | High | Send "one moment"; give up after 10 s and apologise; report the 95th percentile honestly |
+| Gemini is sometimes slower than our 5 s target | High | Ask Groq after 3 s, then OpenRouter; apologise only if all fail; report the 95th percentile honestly |
 | OTP runs out of memory | Low | Fits on 8 GB **[tested]**; small graph for daily work; cloud VM for the demo |
 | Marathi voice notes are misheard | Medium | Test in week 1; give Gemini our stop names; show what was heard; offer buttons |
 | Gemini's free limits run out during evaluation | Medium | Spread runs over several days, or use the paid key |
 | Gemini changes or retires a model | Low | Model name in a config file; re-run the evaluation before switching |
 | RailRadar stops giving us live locals, or we use up the 500 requests | Medium | It only adds to the timetable answer, so the bot works without it |
-| Community feed goes down or expires | Medium | Dated copies; expiry warning; timetable fallback; simulator demo |
+| Community feed goes down or expires | Medium | Dated copies; expiry warning; timetable fallback; backup video |
 | Bus matched to the wrong trip | Medium | Known limit of the feed on frequent routes; say "about", and measure the ETA error |
-| Meta rejects or restricts the app, or its codes never arrive | High | Telegram first; stay transit-only; simulator as backup |
-| Similar stop names confuse the bot | Medium | "Did you mean" buttons; prefer stops near the user's pin |
+| Meta rejects or restricts the app, or its codes never arrive | High | Telegram first; stay transit-only |
+| Similar stop names confuse the bot | Medium | Take a name only when it is clear, and always show the full name we used; prefer stops near the user's pin |
 | Exams eat a sprint | Medium | Cut "could", then "should" |
 
 ---
