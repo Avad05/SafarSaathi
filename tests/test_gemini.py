@@ -61,3 +61,19 @@ def test_slow_reply_is_abandoned(monkeypatch):
 
     with pytest.raises(TimeoutError):
         asyncio.run(fake_gemini(create).understand("hello"))
+
+
+def test_previous_question_goes_with_typed_and_spoken_messages():
+    requests = []
+
+    async def create(**request):
+        requests.append(request)
+        return SimpleNamespace(output_text=ANSWER.replace("null", '"आणि मेट्रोने?"', 1))
+
+    fake = fake_gemini(create)
+    asyncio.run(fake.understand("आणि मेट्रोने?", "Previous question: {}"))
+    asyncio.run(fake.understand(Audio(b"voice"), "Previous question: {}"))
+    typed, spoken = (request["input"] for request in requests)
+    assert typed == "Previous question: {}\nNew message: आणि मेट्रोने?"
+    assert spoken[0]["text"].startswith("Previous question: {}")
+    assert spoken[1]["type"] == "audio"

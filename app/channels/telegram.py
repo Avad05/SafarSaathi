@@ -9,26 +9,37 @@ a bot at a time: each teammate needs their own bot and token to run it on their 
 import asyncio
 import logging
 import sys
+from contextlib import asynccontextmanager
+from secrets import token_hex
 
 import httpx
 
 from app.config import settings
 from app.orchestrator import answer
+from app.replies.markup import to_html
+from app.replies.render import say
+from app.sessions.store import Session, Sessions
 from app.stops.resolver import Stations
 from app.understanding.gemini import Audio, Gemini
+from app.understanding.schema import Query
 
 log = logging.getLogger(__name__)
 
 API_URL = "https://api.telegram.org"
 WAIT_SECONDS = 50  # how long Telegram holds a request open when there is nothing new
 LONGEST_VOICE_NOTE = 60  # seconds
+TYPING_SECONDS = 4  # Telegram hides "typing..." after 5
+BUTTONS_IN_A_ROW = 2  # a third would cut the words off on a phone
+Buttons = list[tuple[str, str]]  # label, and what Telegram sends us when it is pressed
+Reply = tuple[str, Buttons]
 
-WELCOME = """Hello! I'm SafarSaathi. Ask me about trains or the metro in Mumbai, typed or by voice.
+WELCOME = """👋 Hello! I'm SafarSaathi. Ask me about trains, the metro or buses in Mumbai, typed or by voice.
 
-नमस्ते! मुंबई की ट्रेन या मेट्रो के बारे में लिखकर या बोलकर पूछें।
+नमस्ते! मुंबई की ट्रेन, मेट्रो या बस के बारे में लिखकर या बोलकर पूछें।
 
-नमस्कार! मुंबईतील ट्रेन किंवा मेट्रोबद्दल लिहून किंवा बोलून विचारा.
+नमस्कार! मुंबईतील ट्रेन, मेट्रो किंवा बसबद्दल लिहून किंवा बोलून विचारा.
 
+🚆 🚇 🚌
 “Dadar to Thane” • “दादर से ठाणे” • “दादर ते ठाणे”"""
 
 
@@ -55,8 +66,15 @@ class Telegram:
             raise TelegramError(method, response.status_code, body.get("description", "no reason"))
         return body["result"]
 
-    async def send_text(self, chat_id: int, text: str) -> None:
-        await self.call("sendMessage", chat_id=chat_id, text=text)
+    async def send_text(self, chat_id: int, text: str, buttons: Buttons = ()) -> None:
+        extra = {}
+        if buttons:
+            keys = [{"text": label, "callback_data": data} for label, data in buttons]
+            rows = [keys[i : i + BUTTONS_IN_A_ROW] for i in range(0, len(keys), BUTTONS_IN_A_ROW)]
+            extra["reply_markup"] = {"inline_keyboard": rows}
+        await self.call(
+            "sendMessage", chat_id=chat_id, text=to_html(text), parse_mode="HTML", **extra
+        )
 
     async def download(self, voice: dict) -> Audio:
         path = (await self.call("getFile", file_id=voice["file_id"]))["file_path"]
@@ -69,9 +87,40 @@ class Telegram:
         return Audio(response.content, voice.get("mime_type", "audio/ogg"))
 
 
-async def reply_to(message: dict, telegram: Telegram, gemini: Gemini, stations: Stations) -> str:
-    text, voice = message.get("text"), message.get("voice")
+async def keep_typing(telegram: Telegram, chat: int) -> None:
+    """Show "typing..." under the bot's name until cancelled."""
+    while True:
+        try:
+            await telegram.call("sendChatAction", chat_id=chat, action="typing")
+        except TelegramError as error:
+            log.warning("%s", error)  # the answer matters more
+        await asyncio.sleep(TYPING_SECONDS)
+
+
+@asynccontextmanager
+async def typing(telegram: Telegram, chat: int):
+    task = asyncio.create_task(keep_typing(telegram, chat))
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+async def reply_and_buttons(query: Query, stations: Stations, session: Session) -> Reply:
+    text = await answer(query, stations, session)
+    session.reply_id = token_hex(4)
+    return text, [
+        (say(f"btn_{name}", query.language), f"{session.reply_id}:{name}")
+        for name in session.buttons
+    ]
+
+
+async def reply_to(
+    message: dict, telegram: Telegram, gemini: Gemini, stations: Stations, sessions: Sessions
+) -> str | Reply:
+    text, voice, chat = message.get("text"), message.get("voice"), message["chat"]["id"]
     if text and text.startswith("/start"):
+        sessions.forget(chat)
         return WELCOME
     if pin := message.get("location"):
         return f"Pin received: {pin['latitude']}, {pin['longitude']}"
@@ -85,32 +134,81 @@ async def reply_to(message: dict, telegram: Telegram, gemini: Gemini, stations: 
     if voice and voice["duration"] > LONGEST_VOICE_NOTE:
         return f"Please keep voice notes under {LONGEST_VOICE_NOTE} seconds."
 
-    await telegram.call("sendChatAction", chat_id=message["chat"]["id"], action="typing")
-    query = await gemini.understand(await telegram.download(voice) if voice else text)
-    return await answer(query, stations)
+    session = sessions.get(chat)
+    async with typing(telegram, chat), session.lock:  # wait for the question before it
+        content = await telegram.download(voice) if voice else text
+        query = await gemini.understand(content, session.context())
+        return await reply_and_buttons(query, stations, session)
 
 
-async def handle(message: dict, telegram: Telegram, gemini: Gemini, stations: Stations) -> None:
+async def handle(
+    message: dict, telegram: Telegram, gemini: Gemini, stations: Stations, sessions: Sessions
+) -> None:
     if message["chat"]["type"] != "private":
         return
     try:
-        reply = await reply_to(message, telegram, gemini, stations)
+        reply = await reply_to(message, telegram, gemini, stations, sessions)
     except Exception as error:  # noqa: BLE001, one bad message must not stop the bot
-        # The type only: the details can hold the user's words
-        log.error("Could not answer a message: %s", type(error).__name__)
-        reply = "Sorry, that didn't work. Please try again."
+        reply = failed(error)
+    await send(telegram, message["chat"]["id"], reply)
+
+
+def failed(error: Exception) -> str:
+    # The type only: the details can hold the user's words
+    log.error("Could not answer a message: %s", type(error).__name__)
+    return "Sorry, that didn't work. Please try again."
+
+
+async def send(telegram: Telegram, chat: int, reply: str | Reply) -> None:
+    text, buttons = (reply, ()) if isinstance(reply, str) else reply
     try:
-        await telegram.send_text(message["chat"]["id"], reply)
+        await telegram.send_text(chat, text, buttons)
     except TelegramError as error:
         log.error("Could not send a reply: %s", error)
 
 
+async def handle_press(
+    press: dict, telegram: Telegram, stations: Stations, sessions: Sessions
+) -> None:
+    """A button under one of our replies. It needs no Gemini: we know what each one means."""
+    message = press.get("message")
+    if not message or message["chat"]["type"] != "private":
+        return
+    chat = message["chat"]["id"]
+    reply_id, _, button = press.get("data", "").partition(":")
+    session = sessions.get(chat)
+    async with session.lock:
+        fresh = reply_id == session.reply_id and button in session.buttons
+        language = session.question.language if session.question else "en"
+        try:
+            # Telegram shows the button as busy until it gets this
+            note = {} if fresh else {"text": say("old_button", language)}
+            await telegram.call("answerCallbackQuery", callback_query_id=press["id"], **note)
+            # No reply_markup takes the buttons away, so nothing is asked twice
+            await telegram.call(
+                "editMessageReplyMarkup", chat_id=chat, message_id=message["message_id"]
+            )
+        except TelegramError as error:
+            log.warning("%s", error)  # the answer matters more
+        if not fresh:
+            return
+        async with typing(telegram, chat):
+            try:
+                reply = await reply_and_buttons(session.press(button), stations, session)
+            except Exception as error:  # noqa: BLE001, one bad press must not stop the bot
+                reply = failed(error)
+    await send(telegram, chat, reply)
+
+
 async def poll(telegram: Telegram, gemini: Gemini, stations: Stations) -> None:
-    offset, running = 0, set()
+    offset, running, sessions = 0, set(), Sessions()
     while True:
         try:
             updates = await telegram.call(
-                "getUpdates", offset=offset, timeout=WAIT_SECONDS, allowed_updates=["message"]
+                "getUpdates",
+                offset=offset,
+                timeout=WAIT_SECONDS,
+                allowed_updates=["message", "callback_query"],
             )
         except TelegramError as error:
             if error.status in (401, 404):
@@ -121,10 +219,15 @@ async def poll(telegram: Telegram, gemini: Gemini, stations: Stations) -> None:
         for update in updates:
             offset = update["update_id"] + 1  # tells Telegram we have this one
             if "message" in update:
-                # In the background, so one slow answer doesn't hold up everyone else
-                task = asyncio.create_task(handle(update["message"], telegram, gemini, stations))
-                running.add(task)
-                task.add_done_callback(running.discard)
+                work = handle(update["message"], telegram, gemini, stations, sessions)
+            elif "callback_query" in update:
+                work = handle_press(update["callback_query"], telegram, stations, sessions)
+            else:
+                continue
+            # In the background, so one slow answer doesn't hold up everyone else
+            task = asyncio.create_task(work)
+            running.add(task)
+            task.add_done_callback(running.discard)
 
 
 async def main() -> None:

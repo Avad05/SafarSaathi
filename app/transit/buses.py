@@ -1,0 +1,236 @@
+"""Next buses, from the timetable in data/buses.sqlite and the live feed.
+
+The timetable is fair about when a bus is at a stop, but has buses travelling twice as fast as they
+do. So travel times come from the live feed, or from the distance at the speed we measured.
+"""
+
+import asyncio
+import logging
+import sqlite3
+import time
+from array import array
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import httpx
+from google.protobuf.message import DecodeError
+from google.transit import gtfs_realtime_pb2
+
+from app.stops.bus_names import BusNames, side
+from app.stops.resolver import Stations
+from app.transit.otp import IST
+
+log = logging.getLogger(__name__)
+
+DATABASE = Path("data/buses.sqlite")
+LIVE_URL = "https://maps.reclaim.city/mumbai/rt/trip_updates.pb"
+KEEP_SECONDS = 30
+STALE_SECONDS = 120  # older live data must not be called live
+WALK = 3.5  # walking a km costs as much as riding this many
+WALK_MINUTES = 13  # per km in a straight line
+SPEED_KMH = 15  # straight line between stops: median of 714 live buses, Thursday 3 pm
+LATE = timedelta(minutes=45)  # how far a live bus may be from its timetable
+AHEAD = timedelta(hours=3)
+
+
+@dataclass(frozen=True)
+class BusStops:
+    stops: dict[str, float]  # stop ID -> km from the station, 0 if found by its own name
+    station: str | None = None  # the train or metro station they are near
+
+
+@dataclass(frozen=True)
+class Bus:
+    route: str
+    towards: str
+    origin: str  # stop names, in English only
+    destination: str | None
+    departs: datetime
+    arrives: datetime | None
+    live: bool
+    walk_before: int = 0  # minutes from the station to the bus stop, and back at the other end
+    walk_after: int = 0
+
+
+class NoBusData(Exception):
+    """The timetable is missing or has expired."""
+
+
+class Buses:
+    def __init__(
+        self, database: Path = DATABASE, transport: httpx.AsyncBaseTransport | None = None
+    ):
+        self._path = database
+        self._transport = transport
+        self._db: sqlite3.Connection | None = None
+        self._live: dict[str, dict[str, int]] = {}
+        self._fetched = float("-inf")
+        self._lock = asyncio.Lock()
+
+    def _open(self) -> sqlite3.Connection:
+        if not self._db:
+            if not self._path.exists():
+                raise NoBusData("Run: uv run python -m pipeline.build_buses")
+            self._db = sqlite3.connect(self._path)
+            self._stops = dict(self._db.execute("SELECT id, name FROM stops"))
+            self._names = BusNames(list(self._stops.items()))
+            [last] = self._db.execute("SELECT valid_until FROM meta").fetchone()
+            self._last_day = datetime.strptime(last, "%Y%m%d").date()
+        return self._db
+
+    def find(self, name: str, stations: Stations) -> BusStops | None:
+        """Bus stops near the station with this name, or else with this name themselves."""
+        db = self._open()
+        if place := stations.find(name):
+            marks = ",".join("?" * len(place.stops))
+            query = f"SELECT stop, min(km) FROM near WHERE station IN ({marks}) GROUP BY stop"
+            stops = dict(db.execute(query, place.stops))
+            wanted = side(name)
+            kept = {
+                s: away
+                for s, away in stops.items()
+                if not wanted or side(self._stops[s]) in (None, wanted)
+            }
+            if kept:
+                return BusStops(kept, place.stops[0])
+        stops = self._names.find(name)
+        return BusStops(dict.fromkeys(stops, 0.0)) if stops else None
+
+    def _open_for(self, day: datetime) -> sqlite3.Connection:
+        db = self._open()
+        if day.date() > self._last_day:
+            raise NoBusData(f"The bus timetable ended on {self._last_day}")
+        return db
+
+    def direct(self, origin: BusStops, destination: BusStops, day: datetime) -> bool:
+        """Whether any bus goes from one to the other without a change."""
+        return bool(self._patterns(self._open_for(day), origin, destination))
+
+    async def next(
+        self,
+        origin: BusStops,
+        destination: BusStops | None,
+        route: str | None,
+        start: datetime,
+        now: datetime,
+        until: datetime | None = None,
+    ) -> list[Bus]:
+        """Direct buses from `start` on, soonest first. With `until`, those arriving by then."""
+        db = self._open_for(start)
+        live = await self._updates()
+        found: dict[str, Bus] = {}
+        for pattern, (a, b) in self._patterns(db, origin, destination).items():
+            number, towards = db.execute(
+                "SELECT route, towards FROM patterns WHERE id = ?", (pattern,)
+            ).fetchone()
+            if route and not _same_route(route, number):
+                continue
+            ride = timedelta(hours=(b[2] - a[2]) / SPEED_KMH) if b else None
+            for trip, blob in db.execute(
+                "SELECT id, times FROM trips WHERE pattern = ?", (pattern,)
+            ):
+                at = array("i", blob)[a[1]]
+                for day in (-1, 0, 1):
+                    midnight = start.replace(hour=0, minute=0, second=0, microsecond=0)
+                    departs = midnight + timedelta(days=day, seconds=at)
+                    if not start - LATE <= departs <= start + AHEAD:
+                        continue
+                    update = live.get(trip) if abs(departs - now) <= AHEAD else None
+                    if update is not None:
+                        if a[0] not in update:
+                            continue  # it has passed this stop
+                        departs = datetime.fromtimestamp(update[a[0]], IST)
+                    arrives = departs + ride if b else None
+                    if b and update and update.get(b[0], 0) > update[a[0]]:
+                        arrives = datetime.fromtimestamp(update[b[0]], IST)
+                    if departs < start or (until and arrives and arrives > until):
+                        continue
+                    bus = Bus(
+                        number,
+                        towards,
+                        self._stops[a[0]],
+                        self._stops[b[0]] if b else None,
+                        departs,
+                        arrives,
+                        update is not None,
+                        round(origin.stops[a[0]] * WALK_MINUTES),
+                        round(destination.stops[b[0]] * WALK_MINUTES) if b else 0,
+                    )
+                    # A trip can appear once for each way of matching its stops
+                    if trip not in found or bus.departs < found[trip].departs:
+                        found[trip] = bus
+        # The feed lists some trips twice, a minute or less apart
+        unique = {}
+        for bus in sorted(found.values(), key=lambda x: (not x.live, x.departs)):
+            key = (bus.route, bus.towards, bus.origin, bus.departs.replace(second=0))
+            unique.setdefault(key, bus)
+        return sorted(unique.values(), key=lambda x: x.departs)
+
+    def _patterns(self, db, origin: BusStops, destination: BusStops | None) -> dict:
+        """Pattern -> (stop, position, km) to board and to get off, for the least riding
+        and walking."""
+
+        def calls(place: BusStops) -> dict[int, list[tuple]]:
+            marks = ",".join("?" * len(place.stops))
+            query = f"SELECT pattern, stop, seq, km FROM calls WHERE stop IN ({marks})"
+            found = defaultdict(list)
+            for pattern, *call in db.execute(query, tuple(place.stops)):
+                found[pattern].append(tuple(call))
+            return found
+
+        board = calls(origin)
+        if not destination:
+            lasts = {}
+            for pattern in board:
+                [lasts[pattern]] = db.execute(
+                    "SELECT max(seq) FROM calls WHERE pattern = ?", (pattern,)
+                ).fetchone()
+            firsts = {p: min(c, key=lambda x: origin.stops[x[0]]) for p, c in board.items()}
+            return {p: (a, None) for p, a in firsts.items() if a[1] < lasts[p]}
+
+        def cost(pair: tuple[tuple, tuple]) -> float:
+            a, b = pair
+            return b[2] - a[2] + WALK * (origin.stops[a[0]] + destination.stops[b[0]])
+
+        leave = calls(destination)
+        found = {}
+        for pattern in board.keys() & leave.keys():
+            pairs = [(a, b) for a in board[pattern] for b in leave[pattern] if a[1] < b[1]]
+            if pairs:
+                found[pattern] = min(pairs, key=cost)
+        return found
+
+    async def _updates(self) -> dict[str, dict[str, int]]:
+        """Trip -> stop -> predicted time. Empty if the feed is down or old."""
+        async with self._lock:
+            if time.monotonic() - self._fetched < KEEP_SECONDS:
+                return self._live
+            self._live, self._fetched = {}, time.monotonic()
+            try:
+                async with httpx.AsyncClient(timeout=6, transport=self._transport) as client:
+                    response = await client.get(LIVE_URL)
+                feed = gtfs_realtime_pb2.FeedMessage()
+                feed.ParseFromString(response.raise_for_status().content)
+            except (httpx.HTTPError, DecodeError) as error:
+                log.warning("Live buses failed: %s", type(error).__name__)
+                return self._live
+            if time.time() - feed.header.timestamp > STALE_SECONDS:
+                log.warning("Live buses are out of date")
+                return self._live
+            for entity in feed.entity:
+                update = entity.trip_update
+                self._live[update.trip.trip_id] = {
+                    s.stop_id: s.departure.time or s.arrival.time for s in update.stop_time_update
+                }
+            return self._live
+
+
+def _same_route(asked: str, number: str) -> bool:
+    """ "332" also means "332 AS" and "332 LTD"; "A-332" is said for the air-conditioned one."""
+    digits = "".join(c for c in asked if c.isdigit())
+    return bool(digits) and digits == "".join(c for c in number.split()[0] if c.isdigit())
+
+
+buses = Buses()

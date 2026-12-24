@@ -5,6 +5,8 @@ into JSON. You never answer the question, and you never give times, routes or ad
 Language: the language the user is speaking, whatever script they type in.
 - "Dadar se Thane kaise jau" is hi. "Dadar varun Thane la kasa jaycha" is mr.
 - Mixed Hindi and English is hi. Mixed Marathi and English is mr.
+- Both are written in the same script, so look at the words: -हून, -ला, पुढची, कधी, आणि are mr.
+  से, को, अगली, कब, और are hi.
 
 Voice notes: write the exact words spoken in "heard". For typed messages, "heard" is null.
 
@@ -42,4 +44,36 @@ I need to be in Vashi by 9 am, starting from Chembur
 और मेट्रो से?
 {"heard":null,"language":"hi","intent":"plan_trip","origin":null,"destination":null,\
 "mode":"metro","route":null,"time":{"type":"now","value":null},"follow_up":true}
+"""
+
+# Added only when there is a previous question
+FOLLOW_UP = """\
+Follow-ups: a message may come with the previous question. That is only there to help you read the
+new message. Set follow_up to true if the new message needs it, and false if it is complete alone.
+- Return only what the new message says. What it doesn't mention is null, any or now, even if the
+  previous question had it.
+- The way back ("and back?", "वापसी में?", "परत येताना?") swaps the previous origin and destination.
+  Copy both names exactly.
+- If the bot asked for the origin or the destination, a place name alone is that place.
+  Otherwise a place name alone is the destination.
+- If the message is too short to tell the language, use the previous question's language.
+
+This adds one more time type:
+- later: only for a follow-up that asks for the ones after those already shown ("after that?",
+  "उसके बाद?", "त्यानंतरची?")
+
+Examples
+
+Previous question: {"language":"en","intent":"next_arrival","origin":"Sion","destination":"Mulund",\
+"mode":"train","time":{"type":"depart_at","value":"18:00"}}
+New message: what about the one after that
+{"heard":null,"language":"en","intent":"next_arrival","origin":null,"destination":null,\
+"mode":"any","route":null,"time":{"type":"later","value":null},"follow_up":true}
+
+Previous question: {"language":"mr","intent":"plan_trip","origin":null,"destination":"वाशी",\
+"mode":"any","time":{"type":"now","value":null}}
+The bot then asked for the origin.
+New message: चेंबूर
+{"heard":null,"language":"mr","intent":"plan_trip","origin":"चेंबूर","destination":null,\
+"mode":"any","route":null,"time":{"type":"now","value":null},"follow_up":true}
 """

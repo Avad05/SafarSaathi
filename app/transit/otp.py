@@ -10,7 +10,8 @@ from app.config import settings
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# Buses are left out until their timetable is corrected: see section 2.1 of the plan
+# Buses are answered by buses.py: with them, the planner needs more memory than our laptops have,
+# and their travel times in the timetable are wrong (section 2.1 of the plan)
 MODES = {"train": ["RAIL"], "metro": ["SUBWAY", "MONORAIL"]}
 MODES["any"] = MODES["train"] + MODES["metro"]
 
@@ -76,6 +77,7 @@ class Journey:
     destination: str
     walk_before: int  # minutes to the first ride, and from the last one
     walk_after: int
+    walks: tuple[int, ...] = ()  # and before each ride after the first
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,18 @@ def _walk(leg: dict) -> int:
     return round(leg["duration"] / 60) if leg["mode"] == "WALK" else 0
 
 
+def _walks(legs: list[dict]) -> tuple[int, ...]:
+    """Minutes on foot before each ride after the first."""
+    walks, walked = [], 0
+    for leg in legs:
+        if leg["mode"] == "WALK":
+            walked += _walk(leg)
+        else:
+            walks.append(walked)
+            walked = 0
+    return tuple(walks[1:])
+
+
 def _journey(node: dict, origin: str, destination: str) -> Journey:
     return Journey(
         datetime.fromisoformat(node["start"]).astimezone(IST),
@@ -132,6 +146,7 @@ def _journey(node: dict, origin: str, destination: str) -> Journey:
         destination,
         _walk(node["legs"][0]),
         _walk(node["legs"][-1]),
+        _walks(node["legs"]),
     )
 
 

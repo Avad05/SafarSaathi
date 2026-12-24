@@ -18,8 +18,8 @@ Intent = Literal[
 
 
 class When(BaseModel):
-    type: Literal["now", "depart_at", "arrive_by"]
-    value: str | None = Field(description="24-hour HH:MM, or null when type is now")
+    type: Literal["now", "depart_at", "arrive_by", "later"]
+    value: str | None = Field(description="24-hour HH:MM, or null when type is now or later")
 
 
 class Query(BaseModel):

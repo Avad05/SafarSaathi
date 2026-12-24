@@ -33,6 +33,10 @@ docker compose --profile otp up -d otp
 uv run python -m pipeline.check_graph --no-bus
 ```
 
+If Docker is short on memory, stop the planner first and add `--heap 1100m --limit 1500m` to the small build. It takes about 2½ minutes.
+
+Walking times between stations are in `otp/interchanges.csv`. If you time one yourself, change it there, write `walked` as its source, and build the graph again.
+
 Stop it with `docker compose --profile otp down` to get the memory back.
 
 ## 4. Gemini test
@@ -54,11 +58,17 @@ uv run python -m eval.run_eval --clips data/clips --transcribe
 
 1. In Telegram, open **@BotFather**, send `/newbot`, and choose a name and a username ending in `bot`. Each teammate needs their own bot, because only one laptop can run a bot at a time.
 2. Put the token in `.env` as `TELEGRAM_TOKEN`. Anyone who has it controls your bot.
-3. Start Docker Desktop, then the route planner. The small graph from step 3 is enough, because the bot doesn't answer bus questions yet:
+3. Start Docker Desktop, then the route planner. The small graph from step 3 is enough, because the bot looks up buses in its own file:
 
    ```powershell
    $env:OTP_GRAPH = "small"
    docker compose --profile otp up -d otp
+   ```
+
+   Make the bus file, `data/buses.sqlite`. It takes about 25 seconds, and is needed again after every new download:
+
+   ```powershell
+   uv run python -m pipeline.build_buses
    ```
 
    Then start the bot:
@@ -69,7 +79,7 @@ uv run python -m eval.run_eval --clips data/clips --transcribe
 
 4. Open your bot in Telegram, press **Start**, and send it any question. It replies with your Telegram ID.
 5. Put the team's IDs in `.env`, separated by commas, as `TELEGRAM_TESTERS`. Stop the bot with Ctrl+C and start it again.
-6. Ask about trains or the metro, typed or by voice, such as "When is the next train from Kanjurmarg to Kalyan".
+6. Ask about trains, the metro or buses, typed or by voice, such as "When is the next train from Kanjurmarg to Kalyan".
 
 The bot's picture is `docs/brand/bot.png`. Upload it by sending `/setuserpic` to @BotFather.
 

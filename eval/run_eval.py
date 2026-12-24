@@ -2,6 +2,7 @@
 
     uv run python -m eval.run_eval                                      # typed, default model
     uv run python -m eval.run_eval --model gemini-helium
+    uv run python -m eval.run_eval --questions eval/questions/follow_ups.jsonl
     uv run python -m eval.run_eval --clips data/clips                   # voice, one call
     uv run python -m eval.run_eval --clips data/clips --transcribe      # voice, two calls
 
@@ -25,7 +26,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from app.config import settings
+from app.sessions.store import Session
 from app.understanding.gemini import TEXT_MODEL, Audio, Gemini
+from app.understanding.schema import Query
 
 FIELDS = ("language", "intent", "origin", "destination", "mode", "follow_up")
 
@@ -42,7 +45,16 @@ class RateLimitCounter(logging.Handler):
 def same(field: str, expected, got) -> bool:
     if field in ("origin", "destination"):
         return (got.strip().lower() if got else None) in [e and e.lower() for e in expected]
-    return expected == got
+    # A follow-up may repeat the previous vehicle: the merged question is the same
+    return got in expected if isinstance(expected, list) else got == expected
+
+
+def context(question: dict) -> str | None:
+    """The previous question, if this one is a follow-up."""
+    if "previous" not in question:
+        return None
+    previous = {"heard": None, "route": None, "follow_up": False, **question["previous"]}
+    return Session(Query(**previous), missing=question.get("missing")).context()
 
 
 def station_names() -> list[str]:
@@ -74,13 +86,15 @@ async def ask(gemini: Gemini, question: dict, wait: float, vocabulary: list[str]
         heard = None
         if vocabulary:
             message = heard = await gemini.transcribe(message, vocabulary)
-        query = (await gemini.understand(message)).model_dump()
+        query = (await gemini.understand(message, context(question))).model_dump()
         query["heard"] = heard or query["heard"]
+        query["time_type"] = query["time"]["type"]
     except Exception as error:  # noqa: BLE001, one failed call must not lose the rest
         return {"question": question, "error": f"{type(error).__name__}: {error}"[:300]}
     seconds = time.monotonic() - started
     expected = {"follow_up": False, **question}
     checked = [f for f in FIELDS if "clip" not in question or f not in ("origin", "destination")]
+    checked += ["time_type"] if "time_type" in question else []
     wrong = [f for f in checked if not same(f, expected[f], query[f])]
     return {"question": question, "query": query, "wrong": wrong, "seconds": seconds}
 

@@ -1,4 +1,4 @@
-"""Turn a place name, as someone typed or said it, into stations. Trains and metro only so far."""
+"""Turn a place name, as someone typed or said it, into stations. Bus stops are in bus_names.py."""
 
 import csv
 import io
@@ -14,7 +14,7 @@ FEEDS = {"rail": "train", "metro": "metro"}
 
 # Names people use that the feeds don't have
 NICKNAMES = {
-    "rail:CSMT": ["cst", "vt", "mumbai cst", "victoria terminus", "सीएसटी", "सीएसएमटी"],
+    "rail:CSMT": ["csmt", "cst", "vt", "mumbai cst", "victoria terminus", "सीएसटी", "सीएसएमटी"],
     "rail:MMCT": ["bombay central", "मुंबई सेंट्रल"],
     "rail:PBHD": ["elphinstone road", "elphinstone"],
     "rail:GTBN": ["gtb nagar"],

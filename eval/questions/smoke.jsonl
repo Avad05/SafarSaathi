@@ -28,3 +28,5 @@
 {"text": "Sion hospital la dadar pasun konti bus jate", "language": "mr", "intent": "plan_trip", "origin": ["dadar"], "destination": ["Sion hospital"], "mode": "bus"}
 {"text": "आज पाऊस पडेल का?", "language": "mr", "intent": "out_of_scope", "origin": [null], "destination": [null], "mode": "any"}
 {"text": "तुम्ही काय मदत करू शकता?", "language": "mr", "intent": "help", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "अंधेरीहून चर्चगेटला पुढची ट्रेन", "language": "mr", "intent": "next_arrival", "origin": ["अंधेरी"], "destination": ["चर्चगेट"], "mode": "train"}
+{"text": "दादरहून ठाण्याला ट्रेन", "language": "mr", "intent": ["next_arrival", "plan_trip"], "origin": ["दादर"], "destination": ["ठाणे"], "mode": "train"}

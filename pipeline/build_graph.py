@@ -12,8 +12,11 @@ import argparse
 import json
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
+
+from pipeline.interchanges import Box, links_xml
 
 OTP_IMAGE = "opentripplanner/opentripplanner:2.10.0"
 OSMIUM_IMAGE = "safarsaathi-osmium"
@@ -47,11 +50,31 @@ def crop_map(source: Path, dest: Path) -> None:
     part.replace(dest)
 
 
+def add_links(raw: Path, cropped: Path, dest: Path) -> None:
+    """Copy the map, with the walks between stations that it lacks."""
+    with tempfile.TemporaryDirectory(dir=cropped.parent) as name:
+        work = Path(name)
+
+        def cut_map(boxes: list[Box]) -> list[str]:
+            names = [f"near-{i}.osm" for i in range(len(boxes))]
+            pieces = [{"output": n, "bbox": b} for n, b in zip(names, boxes, strict=True)]
+            config = json.dumps({"directory": work.name, "extracts": pieces})
+            (work / "pieces.json").write_text(config)
+            osmium(cropped.parent, "extract", "-c", f"{work.name}/pieces.json", cropped.name)
+            return [(work / n).read_text(encoding="utf-8") for n in names]
+
+        (work / "links.osm").write_text(links_xml(raw, cut_map), encoding="utf-8")
+        linked = f"{work.name}/linked.osm.pbf"
+        osmium(cropped.parent, "merge", "-o", linked, cropped.name, f"{work.name}/links.osm")
+        shutil.move(cropped.parent / linked, dest)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("name")
     parser.add_argument("feeds", nargs="*", default=["bus", "metro", "rail"])
     parser.add_argument("--heap", default="2200m")
+    parser.add_argument("--limit", help="most memory Docker may give the build, such as 1500m")
     parser.add_argument("--report", action="store_true", help="write OTP's data report (slow)")
     args = parser.parse_args()
 
@@ -64,7 +87,7 @@ def main() -> None:
     if not cropped.exists():
         crop_map(raw / "map" / "western-zone.osm.pbf", cropped)
     print(f"Map: {cropped.stat().st_size / 1e6:.1f} MB", flush=True)
-    shutil.copy(cropped, graph)
+    add_links(raw, cropped, graph / cropped.name)
     for feed in args.feeds:
         shutil.copy(raw / feed / f"{feed}.gtfs.zip", graph)
 
@@ -80,6 +103,7 @@ def main() -> None:
     started = time.monotonic()
     run(
         "docker", "run", "--rm", "--name", "safarsaathi-otp-build",
+        *(["--memory", args.limit] if args.limit else []),
         "-e", f"JAVA_TOOL_OPTIONS=-Xmx{args.heap}",
         "-v", f"{graph.resolve()}:/var/opentripplanner", OTP_IMAGE, "--build", "--save",
     )  # fmt: skip

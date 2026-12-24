@@ -8,6 +8,7 @@ import pytest
 from app.channels import telegram as channel
 from app.channels.telegram import Telegram, TelegramError, handle, poll
 from app.config import settings
+from app.sessions.store import Sessions
 from app.understanding.gemini import Audio
 from app.understanding.schema import Query
 
@@ -20,7 +21,7 @@ class FakeGemini:
         self.asked = []
         self.error = error
 
-    async def understand(self, message):
+    async def understand(self, message, context=None):
         self.asked.append(message)
         if self.error:
             raise self.error
@@ -41,7 +42,7 @@ class FakeGemini:
 def testers(monkeypatch):
     monkeypatch.setattr(settings, "telegram_testers", f"{TESTER}, 43")
 
-    async def fake_answer(query, stations):
+    async def fake_answer(query, stations, session):
         return f"{query.heard}: {query.origin} to {query.destination}"
 
     monkeypatch.setattr(channel, "answer", fake_answer)
@@ -73,7 +74,7 @@ def message(sender: int = TESTER, chat: str = "private", **content) -> dict:
 
 def ask(gemini: FakeGemini, **kwargs) -> list[str]:
     sent = []
-    asyncio.run(handle(message(**kwargs), fake_telegram(sent), gemini, None))
+    asyncio.run(handle(message(**kwargs), fake_telegram(sent), gemini, None, Sessions()))
     return sent
 
 
@@ -139,3 +140,143 @@ def test_network_errors_do_not_reveal_the_token():
     with pytest.raises(TelegramError) as error:
         asyncio.run(telegram.call("getMe"))
     assert TOKEN not in str(error.value)
+
+
+@pytest.mark.parametrize("error", [None, ValueError("no")])
+@pytest.mark.parametrize("typing_works", [True, False])
+def test_typing_shows_until_the_answer_and_then_stops(monkeypatch, error, typing_works):
+    monkeypatch.setattr(channel, "TYPING_SECONDS", 0.02)
+    calls = []
+
+    def respond(request):
+        method = request.url.path.split("/")[-1]
+        calls.append(method)
+        if method == "sendChatAction" and not typing_works:
+            return httpx.Response(500, json={"ok": False, "description": "busy"})
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    class SlowGemini(FakeGemini):
+        async def understand(self, message, context=None):
+            await asyncio.sleep(0.2)
+            return await super().understand(message, context)
+
+    async def run():
+        telegram = Telegram(TOKEN, httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+        await handle(message(text="next train"), telegram, SlowGemini(error), None, Sessions())
+        await asyncio.sleep(0.1)
+
+    asyncio.run(run())
+    assert calls.count("sendChatAction") >= 3
+    assert calls[-1] == "sendMessage"
+    assert calls.count("sendMessage") == 1
+
+
+def press(data: str, chat: str = "private") -> dict:
+    shown = {"message_id": 5, "chat": {"id": TESTER, "type": chat}}
+    return {"id": "9", "from": {"id": TESTER}, "data": data, "message": shown}
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    """One chat with a bot that offers two buttons. Records every call to Telegram."""
+    calls, answered, sessions = [], [], Sessions()
+
+    async def answer(query, stations, session):
+        session.question = query if query.origin else session.question
+        session.buttons = ["later", "back", "bus"]
+        answered.append(query)
+        return "\x01Dadar & Thane\x03"
+
+    def respond(request):
+        calls.append((request.url.path.split("/")[-1], json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    monkeypatch.setattr(channel, "answer", answer)
+    telegram = Telegram(TOKEN, httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+
+    async def send(*presses, text="next train"):
+        calls.clear()
+        if text:
+            await handle(message(text=text), telegram, FakeGemini(), None, sessions)
+        await asyncio.gather(*(channel.handle_press(p, telegram, None, sessions) for p in presses))
+        return [c for c in calls if c[0] != "sendChatAction"]
+
+    return send, answered, sessions
+
+
+def labels(sent: dict) -> list[list[str]]:
+    return [[b["text"] for b in row] for row in sent["reply_markup"]["inline_keyboard"]]
+
+
+def test_replies_are_formatted_and_have_buttons(chat):
+    send, _, sessions = chat
+    [(method, sent)] = asyncio.run(send())
+    assert method == "sendMessage"
+    assert (sent["text"], sent["parse_mode"]) == ("<b>Dadar &amp; Thane</b>", "HTML")
+    assert labels(sent) == [["Later trips", "Way back"], ["By bus"]]
+    data = sent["reply_markup"]["inline_keyboard"][0][1]["callback_data"]
+    assert data == f"{sessions.get(TESTER).reply_id}:back"
+
+
+def test_pressing_a_button_answers_once(chat):
+    send, answered, sessions = chat
+
+    async def run():
+        await send()
+        data = f"{sessions.get(TESTER).reply_id}:later"
+        return await send(press(data), press(data), text=None)  # pressed twice, quickly
+
+    calls = asyncio.run(run())
+    assert [m for m, _ in calls].count("sendMessage") == 1
+    assert len(answered) == 2 and answered[1].time.type == "later"
+    first, second = [p for m, p in calls if m == "answerCallbackQuery"]
+    assert "text" not in first and "older question" in second["text"]
+    edits = [p for m, p in calls if m == "editMessageReplyMarkup"]
+    assert edits[0] == {"chat_id": TESTER, "message_id": 5}  # the buttons go away
+
+
+@pytest.mark.parametrize("data", ["old:later", "None:later", "", "later"])
+def test_old_and_strange_buttons_do_nothing(chat, data):
+    send, answered, _ = chat
+    calls = asyncio.run(send(press(data), text=None))
+    assert answered == []
+    assert "sendMessage" not in [m for m, _ in calls]
+    assert calls[0][0] == "answerCallbackQuery"
+
+
+def test_a_button_that_was_not_offered_is_refused(chat):
+    send, answered, sessions = chat
+
+    async def run():
+        await send()
+        await send(press(f"{sessions.get(TESTER).reply_id}:train"), text=None)
+
+    asyncio.run(run())
+    assert len(answered) == 1
+
+
+def test_buttons_in_groups_are_ignored(chat):
+    send, _, _ = chat
+    assert asyncio.run(send(press("x:later", chat="group"), text=None)) == []
+
+
+def test_poll_asks_for_button_presses_and_handles_them(monkeypatch):
+    pressed, asked = [], []
+
+    async def fake_press(press, *args):
+        pressed.append(press["data"])
+
+    def respond(request):
+        asked.append(json.loads(request.content))
+        if len(asked) > 1:
+            return httpx.Response(401, json={"ok": False, "description": "Unauthorized"})
+        updates = [{"update_id": 1, "callback_query": press("a:later")}, {"update_id": 2}]
+        return httpx.Response(200, json={"ok": True, "result": updates})
+
+    monkeypatch.setattr(channel, "handle_press", fake_press)
+    telegram = Telegram(TOKEN, httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+    with pytest.raises(TelegramError):
+        asyncio.run(poll(telegram, FakeGemini(), None))
+    assert pressed == ["a:later"]
+    assert asked[0]["allowed_updates"] == ["message", "callback_query"]
+    assert asked[1]["offset"] == 3

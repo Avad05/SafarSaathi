@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from google import genai
 
-from app.understanding.prompt import SYSTEM
+from app.understanding.prompt import FOLLOW_UP, SYSTEM
 from app.understanding.schema import Query, VoiceQuery
 
 TEXT_MODEL = "gemini-3.5-flash-lite"
@@ -36,13 +36,20 @@ class Gemini:
         self._client = genai.Client(api_key=api_key)
         self.model = model
 
-    async def understand(self, message: str | Audio) -> Query:
+    async def understand(self, message: str | Audio, context: str | None = None) -> Query:
+        """`context` is the previous question, from Session.context()."""
         typed = isinstance(message, str)
+        content = message if typed else [message.as_content()]
+        if context and typed:
+            content = f"{context}\nNew message: {message}"
+        elif context:
+            note = f"{context}\nNew message: the voice note. Write only its words in heard."
+            content = [{"type": "text", "text": note}, *content]
         schema = Query if typed else VoiceQuery
         interaction = await self._create(
             model=self.model,
-            system_instruction=SYSTEM,
-            input=message if typed else [message.as_content()],
+            system_instruction=f"{SYSTEM}\n{FOLLOW_UP}" if context else SYSTEM,
+            input=content,
             response_format={
                 "type": "text",
                 "mime_type": "application/json",

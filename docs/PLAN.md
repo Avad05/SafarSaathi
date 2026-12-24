@@ -44,7 +44,9 @@ What this means for us:
 
 - **"Real-time" means buses, and some local trains through RailRadar (section 2.6).** The feed's authors say no metro operator publishes train positions, and the suburban feed is timetable only. Metro must always be labelled "as per timetable", and so must any train RailRadar has no live data for. Objective VII in the report already covers this, so present it as a feature.
 - **The bus timetable expires on 15 February 2027, in the middle of the project.** The nightly refresh has to work before then, and it must warn us when a feed has under 14 days left.
-- **The bus timetable is about twice as fast as real buses [tested].** It has BEST buses averaging 36 km/h, when live data shows 14 to 17 km/h even at 11 pm. Uncorrected, OTP will recommend buses that lose to the train in real life. Sprint 2 corrects this.
+- **The bus timetable is about twice as fast as real buses [tested].** It has BEST buses averaging 36 km/h, when live data shows 14 to 17 km/h even at 11 pm. Uncorrected, OTP will recommend buses that lose to the train in real life. Only the travel times are wrong: the time at each stop is within 5 minutes of live buses half the time, and within 10 minutes 73% of the time (714 buses, Thursday 3 pm).
+- **How the bot answers bus questions** (built on 24 December, `app/transit/buses.py`). It reads its own small file instead of OTP, which would need up to 1.9 GB with buses. Live times are used when a bus is tracked, and the timetable otherwise. Travel time is distance at 15 km/h, the speed we measured. Direct buses only: trips that change buses, or mix bus and train, still need OTP with corrected times.
+- **Many timetabled buses may not be running.** Only 497 of the 1,142 BEST trips that should have been on the road were being tracked. The rest may have no tracker, or may not exist.
 - **Some rail timetables are old.** The Central main line data is from October 2024 and Trans-Harbour from January 2024. Spot-check them against the current printed timetable. They agree with RailRadar **[tested]**: at Thane all 1,085 of our Central and Trans-Harbour locals are on its list, 1,083 of them within a minute. At Andheri 269 of 272 were. RailRadar may use the same source as our feed, so still check a few against the official timetable.
 - **Metro times are partly headways** ("every 8 minutes"), not exact departures. Word those replies differently.
 - **Use the rail feed from 22 December 2026 or later only.** Its authors withdrew earlier versions, which came from an m-Indicator export.
@@ -210,17 +212,26 @@ Agree these first. They let three people work in parallel.
   "destination": "text or null",
   "mode": "any | bus | metro | train",
   "route": "e.g. 332, or null",
-  "time": { "type": "now | depart_at | arrive_by", "value": "HH:MM or null" },
+  "time": { "type": "now | depart_at | arrive_by | later", "value": "HH:MM or null" },
   "follow_up": false
 }
 ```
 
 Gemini returns the place name as spoken. Our code, not Gemini, maps it to a stop.
 
+**Follow-ups** (built on 24 December, `app/sessions/store.py`). The bot keeps each chat's last question for 10 minutes, in memory only. It goes to Gemini with the next message, and Gemini returns only what the new message says. Our code fills in the rest from the last question:
+
+- "And after that?" gives `later`, and the search starts after the last train shown.
+- "And back?" swaps the two places and starts from when the first trip arrives, unless the user gives a time. "By metro?" or "from Kurla?" changes one thing and keeps the others.
+- When the bot asks where from or where to, or doesn't know a station, a name alone is the answer.
+- A whole new trip starts again. Thanks and off-topic messages leave the last question as it was.
+
+The follow-up instructions are sent only when there is a last question. Sending them every time made Gemini take a Marathi question for Hindi.
+
 **Function boundaries**
 
 ```python
-understand(message: Text | Audio, session: Session) -> Query              # Gemini
+understand(message: Text | Audio, context: str | None) -> Query           # Gemini
 resolve(place: str, near: LatLon | None, mode: Mode) -> list[Candidate]   # with scores
 departures(stop_id: str, mode: Mode, limit: int) -> list[Departure]       # with is_live
 plan(origin: StopId | LatLon, dest: StopId | LatLon, when: When, mode: Mode) -> list[Itinerary]
@@ -301,15 +312,16 @@ Answer the questions that could sink the project before writing features.
 ### Sprint 1: conversation (4 – 17 Jan)
 
 - [x] Telegram bot: text, voice notes and pins
-- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages. Not yet: buses, landmarks, follow-ups, "did you mean" buttons
+- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages. Not yet: trips that mix bus and train, "did you mean" buttons
 - [ ] A fluent speaker checks every Hindi and Marathi reply in `app/replies/render.py`
 - [ ] WhatsApp, by 31 January: webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
 - [ ] Web simulator
 - [ ] Gemini understanding with a few-shot prompt in 3 languages, including Hinglish and Romanised Marathi
-- [ ] Sessions, language menu, help, polite refusal of off-topic questions
+- [x] Sessions, help, polite refusal of off-topic questions
+- [ ] Language menu
 - [ ] First 150 evaluation questions. The scoring script is ready
 - [ ] Deal with slow Gemini replies: some take about 9 s, so send "one moment" after 4 s, or try again
-- [ ] Start recording average bus speeds by route and hour from the live feed. Averages only, not positions
+- [ ] Run `uv run python -m eval.check_buses` at different hours, above all at rush hour, and note the speeds. Averages only, not positions
 
 **Done when:** "अंधेरीहून चर्चगेटला जायचंय, पुढची ट्रेन कधी?" returns the correct JSON on Telegram and in the simulator.
 
@@ -317,11 +329,16 @@ Answer the questions that could sink the project before writing features.
 
 - [ ] Nightly pipeline: download, validate, load, rebuild the graph, swap it in only if checks pass, warn on expiry
 - [ ] Aliases: feed translations for rail and metro, generated transliterations for 10,279 bus stops, hand-written nicknames for the 150 busiest places (CSMT/VT, Dadar, BKC)
-- [ ] **Correct the bus times** using the recorded speeds, before the graph is built. Check that 10 peak-hour bus trips take about as long as Google Maps says
+- [x] Direct buses with live times, by stop name or station, in 3 languages
+- [x] Replies that answer first: at most two options, kept apart, each as simple steps with its later times under it. "Fastest" is said only when trains, metro and direct buses were all compared
+- [x] Walking times corrected at Andheri, Dadar and CSMT, where the planner took people the long way round (`otp/interchanges.csv`)
+- [ ] Time those three walks on the spot. Also check Mankhurd: the planner says 28 minutes between the train and metro stations, which are 123 m apart across the highway, and we found no proof of a shorter way
+- [x] Buttons under each answer: later trips, way back, by bus, by train or metro. They need no Gemini. WhatsApp allows 3 per message, which is the most we show
+- [ ] **Correct the bus times** in OTP using the recorded speeds, before the graph is built. Check that 10 peak-hour bus trips take about as long as Google Maps says
 - [ ] Treat stations with several stops, such as Dadar, as one place
 - [ ] Stop resolver with "did you mean" buttons
 - [ ] Next arrivals and trip plans from OTP; reply templates in 3 languages
-- [ ] Rank by total time, transfers, then walking
+- [ ] Rank by total time, transfers, then walking. Done for "next train": direct trains first, then a trip with a change if it arrives at least 10 minutes sooner
 
 **Done when:** 20 real journeys match what we would do ourselves. **Show this to the guide; it is the first full demo.**
 
@@ -332,7 +349,8 @@ Answer the questions that could sink the project before writing features.
 - [ ] Note 20 real train arrivals at a station and compare them with RailRadar
 - [ ] Voice notes: download, send to Gemini, echo what was heard ("You asked: …")
 - [ ] Record 60 test clips and measure how often the right stop is found
-- [ ] Follow-ups using the session ("and by bus?")
+- [x] Follow-ups using the session ("and by metro?", "after that?", "and back?")
+- [ ] "Anything earlier?" as a follow-up
 - [ ] **Confirm the refresh has picked up a bus feed valid beyond 15 Feb**
 
 **Done when:** a Marathi voice note gets a correct live bus ETA, and switching off the live feed changes the label to "scheduled".
