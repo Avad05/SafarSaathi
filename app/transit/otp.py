@@ -1,0 +1,183 @@
+"""Ask OpenTripPlanner for departures and journeys. Every time we show comes from here."""
+
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+import httpx
+
+from app.config import settings
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+# Buses are left out until their timetable is corrected: see section 2.1 of the plan
+MODES = {"train": ["RAIL"], "metro": ["SUBWAY", "MONORAIL"]}
+MODES["any"] = MODES["train"] + MODES["metro"]
+
+PLAN = """
+query ($from: PlanLabeledLocationInput!, $to: PlanLabeledLocationInput!,
+       $when: PlanDateTimeInput!, $modes: PlanModesInput!, $first: Int, $last: Int) {
+  planConnection(origin: $from, destination: $to, dateTime: $when, modes: $modes,
+                 first: $first, last: $last) {
+    edges { node {
+      start end
+      legs {
+        mode duration headsign
+        start { scheduledTime } end { scheduledTime }
+        from { name } to { name }
+        route { shortName longName }
+      }
+    } }
+  }
+}
+"""
+
+BOARD = """
+query ($id: String!, $count: Int!) {
+  station(id: $id) { ...board }
+  stop(id: $id) { ...board }
+}
+fragment board on Stop {
+  stoptimesWithoutPatterns(numberOfDepartures: $count, omitNonPickups: true, timeRange: 14400) {
+    serviceDay scheduledDeparture headsign
+    trip { route { shortName longName } }
+  }
+}
+"""
+
+
+class PlannerDown(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Ride:
+    mode: str
+    line: tuple[str | None, str | None]  # short and long name
+    towards: str
+    origin: str
+    destination: str
+    departs: datetime
+    arrives: datetime
+
+
+@dataclass(frozen=True)
+class Journey:
+    starts: datetime
+    ends: datetime
+    rides: tuple[Ride, ...]
+    origin: str  # stop IDs, as asked for
+    destination: str
+    walk_before: int  # minutes to the first ride, and from the last one
+    walk_after: int
+
+
+@dataclass(frozen=True)
+class Departure:
+    line: tuple[str | None, str | None]
+    towards: str
+    departs: datetime
+
+
+async def ask(query: str, **variables) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
+                settings.otp_url, json={"query": query, "variables": variables}
+            )
+        body = response.raise_for_status().json()
+    except (httpx.HTTPError, ValueError) as error:
+        raise PlannerDown(type(error).__name__) from error
+    if body.get("errors"):
+        raise PlannerDown(body["errors"][0]["message"])
+    return body["data"]
+
+
+def _line(route: dict) -> tuple[str | None, str | None]:
+    return route["shortName"], route["longName"]
+
+
+def _walk(leg: dict) -> int:
+    return round(leg["duration"] / 60) if leg["mode"] == "WALK" else 0
+
+
+def _journey(node: dict, origin: str, destination: str) -> Journey:
+    return Journey(
+        datetime.fromisoformat(node["start"]).astimezone(IST),
+        datetime.fromisoformat(node["end"]).astimezone(IST),
+        tuple(
+            Ride(
+                leg["mode"],
+                _line(leg["route"]),
+                leg["headsign"] or leg["to"]["name"],
+                leg["from"]["name"],
+                leg["to"]["name"],
+                datetime.fromisoformat(leg["start"]["scheduledTime"]).astimezone(IST),
+                datetime.fromisoformat(leg["end"]["scheduledTime"]).astimezone(IST),
+            )
+            for leg in node["legs"]
+            if leg["mode"] != "WALK"
+        ),
+        origin,
+        destination,
+        _walk(node["legs"][0]),
+        _walk(node["legs"][-1]),
+    )
+
+
+def _walking(journey: Journey) -> int:
+    return journey.walk_before + journey.walk_after
+
+
+async def journeys(
+    origins: tuple[str, ...],
+    destinations: tuple[str, ...],
+    when: datetime,
+    mode: str = "any",
+    arrive_by: bool = False,
+) -> list[Journey]:
+    """Journeys between any of these stops, best first: soonest to arrive, or last to leave."""
+
+    def location(stop_id: str) -> dict:
+        return {"location": {"stopLocation": {"stopLocationId": stop_id}}}
+
+    limit = {"last": 5} if arrive_by else {"first": 5}
+    key = "latestArrival" if arrive_by else "earliestDeparture"
+    pairs = [(a, b) for a in origins for b in destinations if a != b]
+    answers = await asyncio.gather(
+        *(
+            ask(
+                PLAN,
+                **{"from": location(a), "to": location(b), "when": {key: when.isoformat()}},
+                modes={"transit": {"transit": [{"mode": m} for m in MODES[mode]]}},
+                **limit,
+            )
+            for a, b in pairs
+        )
+    )
+    found: dict[tuple[Ride, ...], Journey] = {}
+    for (a, b), answer in zip(pairs, answers, strict=True):
+        for edge in answer["planConnection"]["edges"]:
+            journey = _journey(edge["node"], a, b)
+            same = found.get(journey.rides)
+            # The same trains can be reached from both of Dadar's stations: keep the shorter walk
+            if journey.rides and (not same or _walking(journey) < _walking(same)):
+                found[journey.rides] = journey
+    if arrive_by:
+        return sorted(found.values(), key=lambda j: (j.starts, -len(j.rides)), reverse=True)
+    return sorted(found.values(), key=lambda j: (j.ends, len(j.rides)))
+
+
+async def departures(stops: tuple[str, ...], count: int = 6) -> list[Departure]:
+    """The next departures from any of these stops."""
+    answers = await asyncio.gather(*(ask(BOARD, id=stop, count=count) for stop in stops))
+    found = {
+        Departure(
+            _line(t["trip"]["route"]),
+            t["headsign"] or "",
+            datetime.fromtimestamp(t["serviceDay"] + t["scheduledDeparture"], IST),
+        )
+        for answer in answers
+        for t in (answer["stop"] or answer["station"] or {}).get("stoptimesWithoutPatterns", [])
+    }
+    return sorted(found, key=lambda d: d.departs)[:count]

@@ -9,12 +9,19 @@ class Settings(BaseSettings):
 
     railradar_key: str = ""
 
+    telegram_token: str = ""
+    telegram_testers: str = ""  # Telegram IDs, separated by commas
+
     whatsapp_app_secret: str = ""
     whatsapp_token: str = ""
     whatsapp_phone_number_id: str = ""
     whatsapp_verify_token: str = ""
 
     otp_url: str = "http://localhost:8080/otp/gtfs/v1"
+
+    @property
+    def telegram_tester_ids(self) -> set[int]:
+        return {int(part) for part in self.telegram_testers.split(",") if part.strip()}
 
 
 settings = Settings()

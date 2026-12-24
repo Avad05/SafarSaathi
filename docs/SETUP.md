@@ -50,7 +50,32 @@ uv run python -m eval.run_eval --clips data/clips
 uv run python -m eval.run_eval --clips data/clips --transcribe
 ```
 
-## 5. WhatsApp test
+## 5. Telegram bot
+
+1. In Telegram, open **@BotFather**, send `/newbot`, and choose a name and a username ending in `bot`. Each teammate needs their own bot, because only one laptop can run a bot at a time.
+2. Put the token in `.env` as `TELEGRAM_TOKEN`. Anyone who has it controls your bot.
+3. Start Docker Desktop, then the route planner. The small graph from step 3 is enough, because the bot doesn't answer bus questions yet:
+
+   ```powershell
+   $env:OTP_GRAPH = "small"
+   docker compose --profile otp up -d otp
+   ```
+
+   Then start the bot:
+
+   ```powershell
+   uv run python -m app.channels.telegram
+   ```
+
+4. Open your bot in Telegram, press **Start**, and send it any question. It replies with your Telegram ID.
+5. Put the team's IDs in `.env`, separated by commas, as `TELEGRAM_TESTERS`. Stop the bot with Ctrl+C and start it again.
+6. Ask about trains or the metro, typed or by voice, such as "When is the next train from Kanjurmarg to Kalyan".
+
+The bot's picture is `docs/brand/bot.png`. Upload it by sending `/setuserpic` to @BotFather.
+
+Add only teammates to `TELEGRAM_TESTERS`: their messages go to Google with the free key.
+
+## 6. WhatsApp test
 
 1. At [developers.facebook.com](https://developers.facebook.com), create an app and add WhatsApp to it. Meta gives you a test number.
 2. Under **WhatsApp > API Setup**, add your own phone as a recipient. The limit is 5.

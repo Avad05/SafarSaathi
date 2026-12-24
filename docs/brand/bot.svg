@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" width="640" height="640">
+  <!-- The front of a local train that is also a chat bubble. Kept inside the circle Telegram crops to. -->
+  <rect width="640" height="640" fill="#FFB21A"/>
+  <path d="M218 128H422a74 74 0 0 1 74 74V398a74 74 0 0 1-74 74H312L222 548V472H218a74 74 0 0 1-74-74V202a74 74 0 0 1 74-74Z" fill="#3B1D6E"/>
+  <rect x="256" y="160" width="128" height="30" rx="15" fill="#FFB21A"/>
+  <path d="M206 214H308V318H182V238a24 24 0 0 1 24-24Z" fill="#FFF8EA"/>
+  <path d="M332 214H434a24 24 0 0 1 24 24V318H332Z" fill="#FFF8EA"/>
+  <rect x="144" y="346" width="352" height="26" fill="#E8412F"/>
+  <circle cx="214" cy="420" r="25" fill="#FFF8EA"/>
+  <circle cx="426" cy="420" r="25" fill="#FFF8EA"/>
+  <rect x="272" y="408" width="96" height="24" rx="12" fill="#FFB21A"/>
+</svg>

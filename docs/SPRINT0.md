@@ -5,7 +5,7 @@ Measured on 22 December 2026, on the 8 GB laptop (i3-10110U, no graphics card). 
 | Test | Result |
 |---|---|
 | 1. Route planner | **Passed.** All of Mumbai runs on this laptop |
-| 2. WhatsApp | **Waiting** for a Meta account. The code is ready and tested locally |
+| 2. WhatsApp | **Waiting** for a Meta account. The code is ready and tested locally. We are starting on Telegram instead |
 | 3. Live bus data | **Passed.** Live times reach the planner and change its answers |
 | 4. Gemini | **Typed: passed** on Flash-Lite. **Voice: waiting** for our recordings. Helium not tested |
 | 5. Live trains | **Passed.** A free RailRadar key returns live Mumbai locals |
@@ -106,7 +106,7 @@ When we go over the limit it waits and retries for 25 seconds or more without an
 ## Still to do
 
 - [ ] Blank the Gemini key in `.env.example`, which git would publish. It belongs in `.env` only.
-- [ ] Meta developer account, test number and the four `WHATSAPP_` values ([SETUP.md](SETUP.md), step 5)
+- [ ] Meta developer account, test number and the four `WHATSAPP_` values ([SETUP.md](SETUP.md), step 6)
 - [ ] Record the 30 questions as WhatsApp voice notes, then compare the two voice routes ([SETUP.md](SETUP.md), step 4)
 - [ ] Paid Gemini key, then score `gemini-helium`
 - [ ] All three of us read and agree section 4 of the plan

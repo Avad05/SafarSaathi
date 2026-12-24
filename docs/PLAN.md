@@ -42,7 +42,7 @@ When we checked the live bus feed at 21:43 on 22 December, it was tracking 1,379
 
 What this means for us:
 
-- **"Real-time" means buses, and some local trains through RailRadar (section 2.5).** The feed's authors say no metro operator publishes train positions, and the suburban feed is timetable only. Metro must always be labelled "as per timetable", and so must any train RailRadar has no live data for. Objective VII in the report already covers this, so present it as a feature.
+- **"Real-time" means buses, and some local trains through RailRadar (section 2.6).** The feed's authors say no metro operator publishes train positions, and the suburban feed is timetable only. Metro must always be labelled "as per timetable", and so must any train RailRadar has no live data for. Objective VII in the report already covers this, so present it as a feature.
 - **The bus timetable expires on 15 February 2027, in the middle of the project.** The nightly refresh has to work before then, and it must warn us when a feed has under 14 days left.
 - **The bus timetable is about twice as fast as real buses [tested].** It has BEST buses averaging 36 km/h, when live data shows 14 to 17 km/h even at 11 pm. Uncorrected, OTP will recommend buses that lose to the train in real life. Sprint 2 corrects this.
 - **Some rail timetables are old.** The Central main line data is from October 2024 and Trans-Harbour from January 2024. Spot-check them against the current printed timetable. They agree with RailRadar **[tested]**: at Thane all 1,085 of our Central and Trans-Harbour locals are on its list, 1,083 of them within a minute. At Andheri 269 of 272 were. RailRadar may use the same source as our feed, so still check a few against the official timetable.
@@ -66,7 +66,15 @@ What this means for us:
 
 - **Age.** Gemini's terms don't allow apps aimed at under-18s. Say in the welcome message that the service is for adults.
 
-### 2.3 Problems in the report's design to fix
+### 2.3 Telegram first, then WhatsApp
+
+Meta's confirmation codes were not arriving, so on 24 December we decided to build and test on Telegram and add WhatsApp when the account works. **WhatsApp is still the goal the report promises.** Only the files in `app/channels/` differ; everything behind them is shared.
+
+- **Why Telegram is easier:** the token comes from @BotFather in minutes, it is free, there is no limit of 5 test phones, and it runs on a laptop without a public address.
+- **Same rule on user data.** Telegram's [terms](https://telegram.org/tos/bot-developers) also ban using bot messages to build AI models **[checked]**. So the free Gemini key answers only the Telegram IDs in `TELEGRAM_TESTERS`, which is our own team. Commuters need the paid key.
+- **Don't leave WhatsApp to the end.** Its buttons, formatting and 24-hour rule are different. Aim to connect it by 31 January. If Meta still blocks us in mid-February, agree with the guide to demo on Telegram.
+
+### 2.4 Problems in the report's design to fix
 
 | Report says | Problem | What we do |
 |---|---|---|
@@ -80,7 +88,7 @@ What this means for us:
 | Stops table has only `name_hi`, `name_mr` | People use many spellings and landmarks | Add `stop_aliases` and `places` tables |
 | No app combines modes (§2.2) | The Mumbai One app now covers 11 operators, and Google Maps shows live BEST buses | Update the literature review. Our difference is WhatsApp, voice, and Hindi/Marathi with no install. **Examiners are likely to ask this** |
 
-### 2.4 What runs where
+### 2.5 What runs where
 
 Commuters need only WhatsApp. Gemini runs on Google's servers, so no AI model runs on our machines. But three things are our own programs and need a computer that is switched on:
 
@@ -95,7 +103,7 @@ Commuters need only WhatsApp. Gemini runs on Google's servers, so no AI model ru
 
 **Memory is the only hardware concern.** All of Mumbai runs on our 8 GB laptop: 2.1 GB to build the graph, 1.1 to 1.9 GB to serve it **[tested]**. It is tight, so close other programs while building, or use the small graph (metro and trains, 0.5 GB). The demo VM needs at least 4 GB.
 
-### 2.5 Live trains: RailRadar
+### 2.6 Live trains: RailRadar
 
 [RailRadar](https://railradar.in/docs) is an independent service with an API for Indian trains. It is not official. Its positions come from the phones of its app's users on board **[checked 24 December]**.
 
@@ -238,11 +246,11 @@ Give `plan` a stop ID whenever we know the stop. A map point near Dadar station 
 ```
 app/
   main.py            FastAPI app
-  channels/          whatsapp.py, simulator.py
+  channels/          telegram.py, whatsapp.py, simulator.py
   understanding/     schema.py, prompt.py, gemini.py
-  stops/             normalise.py, resolver.py
+  stops/             resolver.py
   transit/           otp.py, freshness.py, fallback.py
-  replies/           render.py, templates/{en,hi,mr}.yaml
+  replies/           render.py, with the text in 3 languages
   sessions/          store.py, reminders.py
   orchestrator.py
 pipeline/            download, validate, load, build aliases, build OTP graph
@@ -291,7 +299,10 @@ Answer the questions that could sink the project before writing features.
 
 ### Sprint 1: conversation (4 – 17 Jan)
 
-- [ ] Webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
+- [x] Telegram bot: text, voice notes and pins
+- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages. Not yet: buses, live times, landmarks, follow-ups, "did you mean" buttons
+- [ ] A fluent speaker checks every Hindi and Marathi reply in `app/replies/render.py`
+- [ ] WhatsApp, by 31 January: webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
 - [ ] Web simulator
 - [ ] Gemini understanding with a few-shot prompt in 3 languages, including Hinglish and Romanised Marathi
 - [ ] Sessions, language menu, help, polite refusal of off-topic questions
@@ -299,7 +310,7 @@ Answer the questions that could sink the project before writing features.
 - [ ] Deal with slow Gemini replies: some take about 9 s, so send "one moment" after 4 s, or try again
 - [ ] Start recording average bus speeds by route and hour from the live feed. Averages only, not positions
 
-**Done when:** "अंधेरीहून चर्चगेटला जायचंय, पुढची ट्रेन कधी?" returns the correct JSON on WhatsApp and in the simulator.
+**Done when:** "अंधेरीहून चर्चगेटला जायचंय, पुढची ट्रेन कधी?" returns the correct JSON on Telegram and in the simulator.
 
 ### Sprint 2: stops and routing (18 – 31 Jan)
 
@@ -342,7 +353,7 @@ Feature freeze on 1 March: only bug fixes after that. Finish writing the evaluat
 ### Report and presentation (8 – 21 Mar)
 
 - [ ] Join up the sections written in each sprint
-- [ ] Replace "expected results" with measured ones; fix the points in section 2.3
+- [ ] Replace "expected results" with measured ones; fix the points in section 2.4
 - [ ] Record a backup demo video
 - [ ] Rehearse the viva with the demo running on the simulator only
 
@@ -396,7 +407,7 @@ Everyone writes 200 evaluation questions. Work on branches, merge through pull r
 | RailRadar stops giving us live locals, or we use up the 500 requests | Medium | It only adds to the timetable answer, so the bot works without it |
 | Community feed goes down or expires | Medium | Dated copies; expiry warning; timetable fallback; simulator demo |
 | Bus matched to the wrong trip | Medium | Known limit of the feed on frequent routes; say "about", and measure the ETA error |
-| Meta rejects or restricts the app | Medium | Stay transit-only; simulator as backup |
+| Meta rejects or restricts the app, or its codes never arrive | High | Telegram first; stay transit-only; simulator as backup |
 | Similar stop names confuse the bot | Medium | "Did you mean" buttons; prefer stops near the user's pin |
 | Exams eat a sprint | Medium | Cut "could", then "should" |
 
