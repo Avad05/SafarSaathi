@@ -8,6 +8,7 @@ Measured on 22 December 2026, on the 8 GB laptop (i3-10110U, no graphics card). 
 | 2. WhatsApp | **Waiting** for a Meta account. The code is ready and tested locally |
 | 3. Live bus data | **Passed.** Live times reach the planner and change its answers |
 | 4. Gemini | **Typed: passed** on Flash-Lite. **Voice: waiting** for our recordings. Helium not tested |
+| 5. Live trains | **Passed.** A free RailRadar key returns live Mumbai locals |
 
 ## Decisions
 
@@ -61,6 +62,22 @@ At 11 pm, at 303 stops, over the next 30 minutes:
 - **Some replies take about 9 s**, even with no rate limiting. That breaks our 5 s target by itself.
 - **`gemini-helium` is limited to 20 requests a day on the free tier**, so it has no score yet. That needs the paid key.
 - **Voice:** both routes answered a computer-spoken English clip correctly. That only proves the code works. It says nothing about Hindi, Marathi, noise or real WhatsApp recordings.
+
+## 5. Live trains
+
+Added on 24 December, using [RailRadar](https://railradar.in/docs) with a free key at 1:28 pm.
+
+| | Andheri | Thane |
+|---|---|---|
+| Locals on the two-hour live board | 143 | 123 |
+| At the station, approaching or departed | 46 | 35 |
+| Not started yet | 35 | 57 |
+| Timetable only | 59 | 30 |
+| Cancelled | 3 | 1 |
+
+- Replies took 0.1 to 0.2 s, and station and train names come in Marathi when asked.
+- Train numbers match our timetable, so delays can be attached to our trips. At Thane, 1,083 of our 1,085 locals are within a minute of RailRadar's times.
+- **Not tested:** whether the delays are right. Someone has to stand at a station and compare.
 
 ## What we learned that changes the plan
 

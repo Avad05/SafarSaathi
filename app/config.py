@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     gemini_free_key: str = ""
     gemini_paid_key: str = ""
 
+    railradar_key: str = ""
+
     whatsapp_app_secret: str = ""
     whatsapp_token: str = ""
     whatsapp_phone_number_id: str = ""

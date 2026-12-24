@@ -42,10 +42,10 @@ When we checked the live bus feed at 21:43 on 22 December, it was tracking 1,379
 
 What this means for us:
 
-- **"Real-time" means buses only.** The feed's authors say no metro operator publishes train positions, and the suburban feed is timetable only. Trains and metro must always be labelled "as per timetable". Objective VII in the report already covers this, so present it as a feature.
+- **"Real-time" means buses, and some local trains through RailRadar (section 2.5).** The feed's authors say no metro operator publishes train positions, and the suburban feed is timetable only. Metro must always be labelled "as per timetable", and so must any train RailRadar has no live data for. Objective VII in the report already covers this, so present it as a feature.
 - **The bus timetable expires on 15 February 2027, in the middle of the project.** The nightly refresh has to work before then, and it must warn us when a feed has under 14 days left.
 - **The bus timetable is about twice as fast as real buses [tested].** It has BEST buses averaging 36 km/h, when live data shows 14 to 17 km/h even at 11 pm. Uncorrected, OTP will recommend buses that lose to the train in real life. Sprint 2 corrects this.
-- **Some rail timetables are old.** The Central main line data is from October 2024 and Trans-Harbour from January 2024. Spot-check them against the current printed timetable.
+- **Some rail timetables are old.** The Central main line data is from October 2024 and Trans-Harbour from January 2024. Spot-check them against the current printed timetable. They agree with RailRadar **[tested]**: at Thane all 1,085 of our Central and Trans-Harbour locals are on its list, 1,083 of them within a minute. At Andheri 269 of 272 were. RailRadar may use the same source as our feed, so still check a few against the official timetable.
 - **Metro times are partly headways** ("every 8 minutes"), not exact departures. Word those replies differently.
 - **Use the rail feed from 22 December 2026 or later only.** Its authors withdrew earlier versions, which came from an m-Indicator export.
 - **Permissions.** Credit the operators, reclaim.city and OpenStreetMap. The feed's terms say raw bus positions belong to the operators, so don't store or republish them. Ask Prof. Kuchiwale to send BEST a short letter requesting permission for academic use; it also helps in the viva.
@@ -94,6 +94,33 @@ Commuters need only WhatsApp. Gemini runs on Google's servers, so no AI model ru
 - **For the demo and commuter testing:** a cloud VM, as the report already plans (§5.3), so the bot doesn't depend on a laptop staying awake.
 
 **Memory is the only hardware concern.** All of Mumbai runs on our 8 GB laptop: 2.1 GB to build the graph, 1.1 to 1.9 GB to serve it **[tested]**. It is tight, so close other programs while building, or use the small graph (metro and trains, 0.5 GB). The demo VM needs at least 4 GB.
+
+### 2.5 Live trains: RailRadar
+
+[RailRadar](https://railradar.in/docs) is an independent service with an API for Indian trains. It is not official. Its positions come from the phones of its app's users on board **[checked 24 December]**.
+
+**Why it is worth trying**
+
+- The free key returns delays, platform numbers and cancellations for Mumbai locals **[tested]**. Our own feeds have none of these.
+- Its train numbers match ours, so a delay can be attached to the right trip in our timetable.
+- It returns station and train names in Hindi and Marathi.
+
+**What limits it**
+
+- **Live locals could be withdrawn from the free plan.** The free key returns them today, but the pricing page lists "live suburban train data" only under Enterprise. Ask contact@railradar.in to confirm that our student project may use them.
+- **The free plan allows 500 requests a month**, about 16 a day, for non-commercial use. The next plan is ₹999 a month for 30,000.
+- **Many trains have no live data.** Of 143 locals on Andheri's two-hour board, 59 had only the timetable, and 35 more had not started yet **[tested]**.
+- **Delays are mostly estimates.** On one running train, 3 stop times were observed and 8 predicted. Nobody has compared them with real trains yet, so note 20 arrivals at a station **[to test]**.
+- **Terms:** we may show the data in our app. We may not scrape the website, resell the data or redistribute it in bulk, so none of it goes in our public repository.
+
+**How we would use it**
+
+1. OTP still plans every trip from our timetable. RailRadar can't replace it: it has no buses, and one request per lookup would use up the quota.
+2. When the answer includes a local train, ask RailRadar for that station's live board, find the train by number, and add its delay and platform.
+3. Keep each board for a minute, so several users at one station cost one request.
+4. Say "live" only if RailRadar has live data for that train. If it doesn't, or the quota is used up, or it is down, say "as per timetable".
+
+Only `at-station`, `upcoming` and `departed` trains count as live. `scheduled` means RailRadar has no live data, and `not-started` trains have not left their first station.
 
 ---
 
@@ -257,6 +284,7 @@ Answer the questions that could sink the project before writing features.
 - [ ] **Test 2, WhatsApp:** create the Meta app and test number, and echo a message back through a tunnel
 - [x] **Test 3, live data:** confirm a bus ETA from OTP changes when the live feed is on
 - [ ] **Test 4, Gemini:** send 10 typed questions and 10 voice notes per language, trying both voice routes. Use real WhatsApp voice notes, to confirm their OGG format is accepted. *Typed questions are done on Flash-Lite; voice needs our recordings.*
+- [x] **Test 5, live trains:** with a free RailRadar key, see whether Andheri's live board has live times for locals, and compare Thane's timetable with ours
 - [ ] Agree the contracts in section 4
 
 **Done when:** all four tests have a written result, and we have decided where OTP runs and which voice route to build.
@@ -288,6 +316,8 @@ Answer the questions that could sink the project before writing features.
 ### Sprint 3: live ETAs and voice (1 – 14 Feb)
 
 - [ ] OTP live updater, freshness check, live/scheduled label, timetable fallback
+- [ ] Train delays, platforms and cancellations from RailRadar
+- [ ] Note 20 real train arrivals at a station and compare them with RailRadar
 - [ ] Voice notes: download, send to Gemini, echo what was heard ("You asked: …")
 - [ ] Record 60 test clips and measure how often the right stop is found
 - [ ] Follow-ups using the session ("and by bus?")
@@ -363,6 +393,7 @@ Everyone writes 200 evaluation questions. Work on branches, merge through pull r
 | Marathi voice notes are misheard | Medium | Test in week 1; give Gemini our stop names; show what was heard; offer buttons |
 | Gemini's free limits run out during evaluation | Medium | Spread runs over several days, or use the paid key |
 | Gemini changes or retires a model | Low | Model name in a config file; re-run the evaluation before switching |
+| RailRadar stops giving us live locals, or we use up the 500 requests | Medium | It only adds to the timetable answer, so the bot works without it |
 | Community feed goes down or expires | Medium | Dated copies; expiry warning; timetable fallback; simulator demo |
 | Bus matched to the wrong trip | Medium | Known limit of the feed on frequent routes; say "about", and measure the ETA error |
 | Meta rejects or restricts the app | Medium | Stay transit-only; simulator as backup |
@@ -375,7 +406,7 @@ Everyone writes 200 evaluation questions. Work on branches, merge through pull r
 
 1. **Accounts:** a Meta developer account and a Google AI Studio account with a free Gemini key. Add the paid project before Sprint 1 connects WhatsApp to Gemini. One teammate should own each. Never put keys in chat or in git.
 2. **Hardware:** compare the three laptops. Whoever has 16 GB or more takes role B.
-3. **Guide:** show Prof. Kuchiwale section 2, especially that live data covers buses only, and ask for the BEST letter.
+3. **Guide:** show Prof. Kuchiwale section 2, especially that live data covers buses and only some trains, and ask for the BEST letter.
 4. **Dates:** submission is at the end of March or start of April. Get the exact date and the Sem VIII review dates, and adjust section 6.
 
 ---
@@ -383,6 +414,7 @@ Everyone writes 200 evaluation questions. Work on branches, merge through pull r
 ## Sources
 
 - Mumbai feeds, live data and terms: [India_GTFS](https://github.com/reclaimchennai/India_GTFS), [croyla/mumbai-gtfs](https://github.com/croyla/mumbai-gtfs), [Mumbai-Suburban-Rail-GTFS](https://github.com/TracksideTransport/Mumbai-Suburban-Rail-GTFS)
+- Live trains: RailRadar [docs](https://railradar.in/docs), [pricing](https://railradar.in/pricing), [terms](https://railradar.in/terms)
 - OTP: [tutorial](https://docs.opentripplanner.org/en/latest/Basic-Tutorial/), [live updaters](https://docs.opentripplanner.org/en/latest/GTFS-RT-Config/)
 - WhatsApp: [pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing), [terms](https://www.facebook.com/legal/Meta-Terms-for-WhatsApp-Business-Platform), [getting started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)
 - Gemini: [models](https://ai.google.dev/gemini-api/docs/models), [pricing](https://ai.google.dev/gemini-api/docs/pricing), [audio](https://ai.google.dev/gemini-api/docs/audio), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [terms](https://ai.google.dev/gemini-api/terms). The Flash-Lite price and OGG support came from an automated summary of these pages, so confirm both before relying on them
