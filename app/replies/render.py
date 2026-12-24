@@ -1,9 +1,10 @@
 """Fixed replies in three languages, filled in by code. No LLM writes any of this."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.stops.resolver import Stations
 from app.transit.otp import Departure, Journey, Ride
+from app.transit.railradar import Status
 
 TEXT = {
     "en": {
@@ -14,6 +15,13 @@ TEXT = {
         "changes": "changes: {n}",
         "walk_to": "Walk {n} min to {x}",
         "timetable": "As per timetable, not live.",
+        "with_live": "Live delays are estimates from RailRadar. Other times are as per timetable.",
+        "late": "Live: {n} min late, leaves {t}",
+        "early": "Live: {n} min early, leaves {t}",
+        "on_time": "Live: on time",
+        "platform": "Platform {p}",
+        "cancelled": "Cancelled: {trains}",
+        "miss": "This train is late, so you may miss the change.",
         "heard": "You said: {text}",
         "ask_origin": 'Where are you starting from? Send the whole trip, such as "Dadar to Thane".',
         "ask_destination": 'Where are you going? Send the whole trip, such as "Dadar to Thane".',
@@ -34,6 +42,13 @@ TEXT = {
         "changes": "बदलाव: {n}",
         "walk_to": "पैदल {n} मिनट: {x}",
         "timetable": "समय टाइमटेबल के अनुसार है, लाइव नहीं।",
+        "with_live": "लाइव देरी RailRadar का अनुमान है। बाकी समय टाइमटेबल के अनुसार है।",
+        "late": "लाइव: {n} मिनट देरी, {t} बजे छूटेगी",
+        "early": "लाइव: {n} मिनट पहले, {t} बजे छूटेगी",
+        "on_time": "लाइव: समय पर",
+        "platform": "प्लेटफ़ॉर्म {p}",
+        "cancelled": "रद्द: {trains}",
+        "miss": "यह ट्रेन देरी से है, इसलिए अगली ट्रेन छूट सकती है।",
         "heard": "आपने कहा: {text}",
         "ask_origin": "आप कहाँ से जा रहे हैं? पूरा सफ़र लिखें, जैसे “दादर से ठाणे”।",
         "ask_destination": "आपको कहाँ जाना है? पूरा सफ़र लिखें, जैसे “दादर से ठाणे”।",
@@ -54,6 +69,13 @@ TEXT = {
         "changes": "बदल: {n}",
         "walk_to": "पायी {n} मिनिटे: {x}",
         "timetable": "वेळा वेळापत्रकानुसार आहेत, लाइव्ह नाहीत.",
+        "with_live": "लाइव्ह उशीर हा RailRadar चा अंदाज आहे. बाकी वेळा वेळापत्रकानुसार आहेत.",
+        "late": "लाइव्ह: {n} मिनिटे उशिरा, {t} वाजता सुटेल",
+        "early": "लाइव्ह: {n} मिनिटे लवकर, {t} वाजता सुटेल",
+        "on_time": "लाइव्ह: वेळेवर",
+        "platform": "प्लॅटफॉर्म {p}",
+        "cancelled": "रद्द: {trains}",
+        "miss": "ही ट्रेन उशिरा आहे, त्यामुळे पुढची ट्रेन चुकू शकते.",
         "heard": "तुम्ही म्हणालात: {text}",
         "ask_origin": "तुम्ही कुठून निघणार आहात? पूर्ण प्रवास लिहा, उदा. “दादर ते ठाणे”.",
         "ask_destination": "तुम्हाला कुठे जायचे आहे? पूर्ण प्रवास लिहा, उदा. “दादर ते ठाणे”.",
@@ -109,7 +131,51 @@ def _line_and_direction(ride: Ride | Departure, stations: Stations, language: st
     return f"{line_name(ride.line, language)}, {say('towards', language, x=towards)}"
 
 
-def journeys(found: list[Journey], now: datetime, stations: Stations, language: str) -> str:
+def misses_change(journey: Journey, statuses: dict[Ride | Departure, Status]) -> bool:
+    status = statuses.get(journey.rides[0])
+    if len(journey.rides) == 1 or not status or not status.live:
+        return False
+    arrives = journey.rides[0].arrives + timedelta(minutes=status.delay)
+    return arrives > journey.rides[1].departs
+
+
+def _status(train: Ride | Departure, status: Status | None, language: str) -> str:
+    """ "Live: 7 min late, leaves 14:30. Platform 3", or as much of it as we know."""
+    if not status:
+        return ""
+    parts = []
+    if status.live:
+        time = f"{train.departs + timedelta(minutes=status.delay):%H:%M}"
+        key = "late" if status.delay > 1 else "early" if status.delay < -1 else "on_time"
+        parts.append(say(key, language, n=abs(status.delay), t=time))
+    if status.platform:
+        parts.append(say("platform", language, p=status.platform))
+    return ", ".join(parts)
+
+
+def _footer(
+    shown: list[Ride] | list[Departure],
+    statuses: dict[Ride | Departure, Status],
+    cancelled: list[Ride] | list[Departure],
+    stations: Stations,
+    language: str,
+) -> list[str]:
+    trains = [f"{t.departs:%H:%M} {stations.translate(t.towards, language)}" for t in cancelled]
+    live = bool(trains) or any(t in statuses and statuses[t].live for t in shown)
+    return [
+        *([say("cancelled", language, trains=", ".join(trains))] if trains else []),
+        say("with_live" if live else "timetable", language),
+    ]
+
+
+def journeys(
+    found: list[Journey],
+    statuses: dict[Ride | Departure, Status],
+    cancelled: list[Ride],
+    now: datetime,
+    stations: Stations,
+    language: str,
+) -> str:
     def name(english: str) -> str:
         return stations.translate(english, language)
 
@@ -125,11 +191,14 @@ def journeys(found: list[Journey], now: datetime, stations: Stations, language: 
         leaves = journey.starts if journey.walk_before >= SHORT_WALK else rides[0].departs
         arrives = journey.ends if journey.walk_after >= SHORT_WALK else rides[-1].arrives
         times = f"{leaves:%H:%M} → {arrives:%H:%M}"
+        text = _status(rides[0], statuses.get(rides[0]), language)
+        status = [text] if text else []
         steps = [
             *walk(journey.walk_before, name(rides[0].origin)),
             *(
                 f"• {ride.departs:%H:%M} {name(ride.origin)} → {ride.arrives:%H:%M} "
                 f"{name(ride.destination)}\n  {_line_and_direction(ride, stations, language)}"
+                + "".join(f"\n  {line}" for line in status if ride is rides[0])
                 for ride in rides
             ),
             *walk(journey.walk_after, stations.name(journey.destination, language)),
@@ -140,14 +209,28 @@ def journeys(found: list[Journey], now: datetime, stations: Stations, language: 
             start,
             end,
         ):
-            steps = [_line_and_direction(rides[0], stations, language)]
+            steps = [_line_and_direction(rides[0], stations, language), *status]
+        if misses_change(journey, statuses):
+            steps.append(say("miss", language))
         blocks.append("\n".join([times, *steps]))
-    return "\n\n".join([*blocks, say("timetable", language)])
+    shown = [journey.rides[0] for journey in found]
+    return "\n\n".join([*blocks, *_footer(shown, statuses, cancelled, stations, language)])
 
 
 def board(
-    station: str, found: list[Departure], now: datetime, stations: Stations, language: str
+    station: str,
+    found: list[Departure],
+    statuses: dict[Ride | Departure, Status],
+    cancelled: list[Departure],
+    now: datetime,
+    stations: Stations,
+    language: str,
 ) -> str:
     title = _title(say("board", language, a=station), found[0].departs, now, language)
-    rows = [f"{d.departs:%H:%M}  {_line_and_direction(d, stations, language)}" for d in found]
-    return "\n\n".join([title, "\n".join(rows), say("timetable", language)])
+    rows = []
+    for d in found:
+        rows.append(f"{d.departs:%H:%M}  {_line_and_direction(d, stations, language)}")
+        if status := _status(d, statuses.get(d), language):
+            rows.append(f"  {status}")
+    footer = _footer(found, statuses, cancelled, stations, language)
+    return "\n\n".join([title, "\n".join(rows), *footer])

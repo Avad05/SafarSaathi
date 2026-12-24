@@ -121,12 +121,13 @@ Commuters need only WhatsApp. Gemini runs on Google's servers, so no AI model ru
 - **Delays are mostly estimates.** On one running train, 3 stop times were observed and 8 predicted. Nobody has compared them with real trains yet, so note 20 arrivals at a station **[to test]**.
 - **Terms:** we may show the data in our app. We may not scrape the website, resell the data or redistribute it in bulk, so none of it goes in our public repository.
 
-**How we would use it**
+**How the bot uses it** (built on 24 December, `app/transit/railradar.py`)
 
 1. OTP still plans every trip from our timetable. RailRadar can't replace it: it has no buses, and one request per lookup would use up the quota.
-2. When the answer includes a local train, ask RailRadar for that station's live board, find the train by number, and add its delay and platform.
-3. Keep each board for a minute, so several users at one station cost one request.
-4. Say "live" only if RailRadar has live data for that train. If it doesn't, or the quota is used up, or it is down, say "as per timetable".
+2. When the first train of an answer is a local in the next two hours, ask RailRadar for that station's live board, find the train by number, and add its delay and platform. Trains later in the trip stay on the timetable; if a delay may break the change, the bot says so.
+3. Look back 20 minutes, because a late train may still be on its way. Leave out trains that have gone, and name those that are cancelled.
+4. Keep each board for a minute, so several users at one station cost one request.
+5. Say "live" only if RailRadar has live data for that train. If it doesn't, or the quota is used up, or it is down, say "as per timetable".
 
 Only `at-station`, `upcoming` and `departed` trains count as live. `scheduled` means RailRadar has no live data, and `not-started` trains have not left their first station.
 
@@ -300,7 +301,7 @@ Answer the questions that could sink the project before writing features.
 ### Sprint 1: conversation (4 – 17 Jan)
 
 - [x] Telegram bot: text, voice notes and pins
-- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages. Not yet: buses, live times, landmarks, follow-ups, "did you mean" buttons
+- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages. Not yet: buses, landmarks, follow-ups, "did you mean" buttons
 - [ ] A fluent speaker checks every Hindi and Marathi reply in `app/replies/render.py`
 - [ ] WhatsApp, by 31 January: webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
 - [ ] Web simulator
@@ -327,7 +328,7 @@ Answer the questions that could sink the project before writing features.
 ### Sprint 3: live ETAs and voice (1 – 14 Feb)
 
 - [ ] OTP live updater, freshness check, live/scheduled label, timetable fallback
-- [ ] Train delays, platforms and cancellations from RailRadar
+- [x] Train delays, platforms and cancellations from RailRadar
 - [ ] Note 20 real train arrivals at a station and compare them with RailRadar
 - [ ] Voice notes: download, send to Gemini, echo what was heard ("You asked: …")
 - [ ] Record 60 test clips and measure how often the right stop is found

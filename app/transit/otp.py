@@ -24,8 +24,9 @@ query ($from: PlanLabeledLocationInput!, $to: PlanLabeledLocationInput!,
       legs {
         mode duration headsign
         start { scheduledTime } end { scheduledTime }
-        from { name } to { name }
+        from { name stop { gtfsId } } to { name }
         route { shortName longName }
+        trip { tripShortName }
       }
     } }
   }
@@ -33,14 +34,17 @@ query ($from: PlanLabeledLocationInput!, $to: PlanLabeledLocationInput!,
 """
 
 BOARD = """
-query ($id: String!, $count: Int!) {
+query ($id: String!, $count: Int!, $from: Long!) {
   station(id: $id) { ...board }
   stop(id: $id) { ...board }
 }
 fragment board on Stop {
-  stoptimesWithoutPatterns(numberOfDepartures: $count, omitNonPickups: true, timeRange: 14400) {
+  gtfsId
+  stoptimesWithoutPatterns(
+    startTime: $from, numberOfDepartures: $count, omitNonPickups: true, timeRange: 14400
+  ) {
     serviceDay scheduledDeparture headsign
-    trip { route { shortName longName } }
+    trip { tripShortName route { shortName longName } }
   }
 }
 """
@@ -59,6 +63,8 @@ class Ride:
     destination: str
     departs: datetime
     arrives: datetime
+    number: str | None = None  # train number
+    stop: str = ""  # stop ID where we board
 
 
 @dataclass(frozen=True)
@@ -77,6 +83,8 @@ class Departure:
     line: tuple[str | None, str | None]
     towards: str
     departs: datetime
+    number: str | None = None
+    stop: str = ""
 
 
 async def ask(query: str, **variables) -> dict:
@@ -114,6 +122,8 @@ def _journey(node: dict, origin: str, destination: str) -> Journey:
                 leg["to"]["name"],
                 datetime.fromisoformat(leg["start"]["scheduledTime"]).astimezone(IST),
                 datetime.fromisoformat(leg["end"]["scheduledTime"]).astimezone(IST),
+                leg["trip"]["tripShortName"],
+                leg["from"]["stop"]["gtfsId"],
             )
             for leg in node["legs"]
             if leg["mode"] != "WALK"
@@ -135,13 +145,14 @@ async def journeys(
     when: datetime,
     mode: str = "any",
     arrive_by: bool = False,
+    count: int = 5,
 ) -> list[Journey]:
     """Journeys between any of these stops, best first: soonest to arrive, or last to leave."""
 
     def location(stop_id: str) -> dict:
         return {"location": {"stopLocation": {"stopLocationId": stop_id}}}
 
-    limit = {"last": 5} if arrive_by else {"first": 5}
+    limit = {"last": count} if arrive_by else {"first": count}
     key = "latestArrival" if arrive_by else "earliestDeparture"
     pairs = [(a, b) for a in origins for b in destinations if a != b]
     answers = await asyncio.gather(
@@ -168,16 +179,23 @@ async def journeys(
     return sorted(found.values(), key=lambda j: (j.ends, len(j.rides)))
 
 
-async def departures(stops: tuple[str, ...], count: int = 6) -> list[Departure]:
-    """The next departures from any of these stops."""
-    answers = await asyncio.gather(*(ask(BOARD, id=stop, count=count) for stop in stops))
-    found = {
-        Departure(
-            _line(t["trip"]["route"]),
-            t["headsign"] or "",
-            datetime.fromtimestamp(t["serviceDay"] + t["scheduledDeparture"], IST),
-        )
-        for answer in answers
-        for t in (answer["stop"] or answer["station"] or {}).get("stoptimesWithoutPatterns", [])
-    }
-    return sorted(found, key=lambda d: d.departs)[:count]
+async def departures(stops: tuple[str, ...], when: datetime, count: int) -> list[Departure]:
+    """Departures from any of these stops, from this time on."""
+    start = int(when.timestamp())
+    answers = await asyncio.gather(
+        *(ask(BOARD, id=stop, count=count, **{"from": start}) for stop in stops)
+    )
+    found = set()
+    for answer in answers:
+        board = answer["stop"] or answer["station"]
+        for t in board["stoptimesWithoutPatterns"] if board else []:
+            found.add(
+                Departure(
+                    _line(t["trip"]["route"]),
+                    t["headsign"] or "",
+                    datetime.fromtimestamp(t["serviceDay"] + t["scheduledDeparture"], IST),
+                    t["trip"]["tripShortName"],
+                    board["gtfsId"],
+                )
+            )
+    return sorted(found, key=lambda d: d.departs)

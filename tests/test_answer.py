@@ -12,6 +12,7 @@ from app.replies.render import TEXT
 from app.stops.resolver import Stations
 from app.transit import otp
 from app.transit.otp import IST, Departure, Journey, PlannerDown, Ride
+from app.transit.railradar import Status
 from app.understanding.schema import Query
 
 NOW = datetime(2026, 12, 24, 14, 0, tzinfo=IST)
@@ -194,3 +195,69 @@ def test_a_time_that_has_passed_means_tomorrow():
 
 def test_every_language_has_every_reply():
     assert TEXT["en"].keys() == TEXT["hi"].keys() == TEXT["mr"].keys()
+
+
+def with_live(monkeypatch, stations, found, statuses: dict, asked=None) -> str:
+    """`statuses` maps minutes from NOW to (type, delay, platform)."""
+
+    async def fake(trains, now):
+        return {
+            t: Status(kind, "", delay, platform)
+            for t in trains
+            for leaving, (kind, delay, platform) in statuses.items()
+            if t.departs == NOW + timedelta(minutes=leaving)
+        }
+
+    monkeypatch.setattr(orchestrator.railradar, "statuses", fake)
+    return reply(monkeypatch, stations, asked or query(), found)
+
+
+def test_live_delay_and_platform(monkeypatch, stations):
+    text = with_live(monkeypatch, stations, [journey(23, 70)], {23: ("upcoming", 7, "3")})
+    assert "Live: 7 min late, leaves 14:30, Platform 3" in text
+    assert "estimates from RailRadar" in text
+
+
+def test_late_train_that_should_have_left_is_still_offered(monkeypatch, stations):
+    found = [journey(-10, 37), journey(23, 70)]
+    text = with_live(monkeypatch, stations, found, {-10: ("upcoming", 14, None)})
+    assert "13:50 → 14:37" in text
+    assert "leaves 14:04" in text
+
+
+def test_trains_that_have_gone_are_not_offered(monkeypatch, stations):
+    found = [journey(-10, 37), journey(2, 49), journey(23, 70)]
+    text = with_live(monkeypatch, stations, found, {2: ("departed", 0, "1")})
+    assert "13:50" not in text
+    assert "14:02" not in text
+    assert "14:23" in text
+
+
+def test_cancelled_trains_are_named_but_not_offered(monkeypatch, stations):
+    found = [journey(20, 67), journey(23, 70)]
+    text = with_live(monkeypatch, stations, found, {20: ("cancelled", 0, None)})
+    assert "14:20 →" not in text
+    assert "Cancelled: 14:20 Kalyan Junction" in text
+
+
+def test_trains_without_live_data_are_not_called_live(monkeypatch, stations):
+    statuses = {23: ("scheduled", 0, "5"), 31: ("not-started", 0, None)}
+    text = with_live(monkeypatch, stations, [journey(23, 70), journey(31, 78)], statuses)
+    assert "Live" not in text
+    assert "Platform 5" in text
+    assert text.endswith(TEXT["en"]["timetable"])
+
+
+def test_warns_when_a_late_train_may_miss_the_change(monkeypatch, stations):
+    first = journey(10, 30).rides[0]
+    second = replace(
+        first, departs=NOW + timedelta(minutes=35), arrives=NOW + timedelta(minutes=60)
+    )
+    trip = replace(journey(10, 60), rides=(first, second))
+    asked = query(intent="plan_trip")
+    assert "may miss" in with_live(
+        monkeypatch, stations, [trip], {10: ("upcoming", 9, None)}, asked
+    )
+    assert "may miss" not in with_live(
+        monkeypatch, stations, [trip], {10: ("upcoming", 3, None)}, asked
+    )
