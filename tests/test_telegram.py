@@ -317,12 +317,12 @@ def test_if_telegram_refuses_the_formatting_the_words_still_arrive(caplog, probl
 
 def test_buttons_are_always_in_the_same_place():
     """Whatever put them there first, so that people find them without reading."""
-    session = Session(buttons=["later", "back", "auto", "bus", "remind"], tickets=["bus"])
+    session = Session(buttons=["later", "back", "auto", "bus", "remind"], tickets=["train"])
     buttons = [label for label, _ in channel.with_buttons("a trip", session)[1]]
     names = ("ticket", "remind", "later", "back", "auto", "bus")
     assert buttons == [say(f"btn_{name}", "en") for name in names]
     every = {key.removeprefix("btn_") for key in TEXT["en"] if key.startswith("btn_")}
-    assert every - {"cancel", "directions"} == set(channel.BUTTON_ORDER)
+    assert every - {"cancel", "directions", "ticket"} == set(channel.BUTTON_ORDER)
 
 
 def test_pressing_a_button_answers_once(chat):

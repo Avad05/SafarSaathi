@@ -41,15 +41,14 @@ LONGEST_VOICE_NOTE = 60  # seconds
 TYPING_SECONDS = 4  # Telegram hides "typing..." after 5
 MAP = "map:"  # how the data of a button for a place starts
 UNSET = "unset:"  # and of one that cancels a reminder
-TICKET = "ticket:"  # and of one that says where to buy tickets
 SEND_LOCATION = "location"  # this one sends their location, so Telegram draws it as a keyboard
-MOST_DATA = 64  # bytes in a button
 REMIND_SECONDS = 10  # how often to look for reminders to send
 BUTTONS_IN_A_ROW = 2  # a third would cut the words off on a phone
-# In twos: what they do next, then other trips, then other ways to go
-BUTTON_ORDER = ("ticket", "remind", "later", "back", "auto", "bus", "train", "services")
+# After the tickets: what they do next, then other trips, then other ways to go
+BUTTON_ORDER = ("remind", "later", "back", "auto", "bus", "train", "services")
 FREE_BUTTONS = ("services",)  # a hospital or the police, however much they have asked already
-Buttons = list[tuple[str, str]]  # label, and what Telegram sends us when it is pressed
+# Label, and what Telegram sends us when it is pressed, or a link that it opens
+Buttons = list[tuple[str, str]]
 Reply = tuple[str, Buttons]
 
 WELCOME = f"""👋 {bold("SafarSaathi")}
@@ -103,11 +102,10 @@ class Telegram:
                 "one_time_keyboard": True,
             }
         elif buttons:
-            keys = [{"text": label, "callback_data": data} for label, data in buttons]
             # Places have long names, so each gets a row of its own
             alone = (MAP, UNSET)
-            places = [[key] for key in keys if key["callback_data"].startswith(alone)]
-            keys = [key for key in keys if not key["callback_data"].startswith(alone)]
+            places = [[_key(*one)] for one in buttons if one[1].startswith(alone)]
+            keys = [_key(*one) for one in buttons if not one[1].startswith(alone)]
             rows = [keys[i : i + BUTTONS_IN_A_ROW] for i in range(0, len(keys), BUTTONS_IN_A_ROW)]
             rows = places + rows
             extra["reply_markup"] = {"inline_keyboard": rows}
@@ -146,6 +144,10 @@ class Telegram:
         return Audio(response.content, voice.get("mime_type", "audio/ogg"))
 
 
+def _key(label: str, data: str) -> dict[str, str]:
+    return {"text": label, "url" if data.startswith("https://") else "callback_data": data}
+
+
 async def keep_typing(telegram: Telegram, chat: int) -> None:
     """Show "typing..." under the bot's name until cancelled."""
     while True:
@@ -168,17 +170,15 @@ async def typing(telegram: Telegram, chat: int):
 def with_buttons(text: str, session: Session) -> Reply:
     session.reply_id = token_hex(4)
     language = session.question.language if session.question else "en"
-    ticket = f"{TICKET}{language}:{'+'.join(session.tickets)}"
-    if len(ticket.encode()) > MOST_DATA:  # leave out the prices, which are in the reply too
-        names = dict.fromkeys(one.split(".")[0] for one in session.tickets)
-        ticket = f"{TICKET}{language}:{'+'.join(names)}"
-    data = {name: f"{session.reply_id}:{name}" for name in session.buttons}
-    if session.tickets:
-        data["ticket"] = ticket
     return text, [
         *((label, f"{MAP}{language}:{code}") for label, code in session.places),
         *((label, f"{UNSET}{language}:{one}") for label, one in session.unset),
-        *((say(f"btn_{name}", language), data[name]) for name in BUTTON_ORDER if name in data),
+        *render.ticket_buttons(session.tickets, language),
+        *(
+            (say(f"btn_{name}", language), f"{session.reply_id}:{name}")
+            for name in BUTTON_ORDER
+            if name in session.buttons
+        ),
     ]
 
 
@@ -280,9 +280,6 @@ async def handle_press(
     if press.get("data", "").startswith(MAP):
         await show_map(press, telegram, stations)
         return
-    if press.get("data", "").startswith(TICKET):
-        await show_tickets(press, telegram)
-        return
     if press.get("data", "").startswith(UNSET):
         await cancel_reminder(press, telegram)
         return
@@ -328,18 +325,6 @@ async def show_map(press: dict, telegram: Telegram, stations: Stations) -> None:
             await telegram.send_map(press["message"]["chat"]["id"], place, language)
     except TelegramError as error:
         log.error("Could not show a map: %s", error)
-
-
-async def show_tickets(press: dict, telegram: Telegram) -> None:
-    """The buttons stay, because they may still want the later trips."""
-    language, _, sellers = press["data"].removeprefix(TICKET).partition(":")
-    language = language if language in ("en", "hi", "mr") else "en"
-    try:
-        await telegram.call("answerCallbackQuery", callback_query_id=press["id"])
-    except TelegramError as error:
-        log.warning("%s", error)  # the answer matters more
-    text = render.tickets(sellers.split("+"), language)
-    await send(telegram, press["message"]["chat"]["id"], text)
 
 
 async def cancel_reminder(press: dict, telegram: Telegram) -> None:

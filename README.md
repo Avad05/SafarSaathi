@@ -25,7 +25,7 @@ SafarSaathi is a chat assistant for Mumbai's public transport, built as a final-
 - **Follow-ups** such as "after that?", "and back?" or "via Thane", or the buttons under each reply
 - **What is near you:** stations, bus stops, hospitals, police stations, pharmacies and more, from a shared location or `/location`
 - **Reminders** before a train, metro or bus leaves, checked again for delays
-- **Fares** for trains and the metro, and where to buy the ticket
+- **Fares** for trains and the metro, and buttons that lead to RailOne in the app store, or to the metro's WhatsApp chat, to buy a ticket
 - **Metro notices** about closures and delays, and trips planned around them
 - **Privacy:** `/privacy` says what happens to people's messages, and `/delete` removes what the bot has stored about them
 

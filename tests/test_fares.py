@@ -1,4 +1,4 @@
-"""Ticket prices, and the button that says where to buy tickets."""
+"""Ticket prices, and the buttons that open the app or chat that sells the tickets."""
 
 import asyncio
 import json
@@ -9,9 +9,8 @@ import httpx
 import pytest
 
 from app.channels import telegram as channel
-from app.channels.telegram import TICKET, Telegram, with_buttons
+from app.channels.telegram import Telegram, with_buttons
 from app.replies import render
-from app.replies.markup import plain, to_html
 from app.replies.render import TEXT
 from app.sessions.store import Session, Sessions
 from app.transit import fares as fares_module
@@ -155,69 +154,62 @@ def test_rides_joined_into_one_end_where_the_second_does():
     assert [r.get_off for r in joined.rides] == ["metro:c"]
 
 
-def test_what_the_button_carries():
+def test_which_tickets_a_trip_needs():
     rides = [TRAIN, metro("a:l1", "b:l1", "1"), metro("b:7", "c", "7"), metro("c", "d", "2A")]
-    assert fares.to_buy(rides) == ["train.s10.f60", "1.m20", "7/2A.m30"]
-    ac = ride("rail:DR", "rail:TNA", (None, "Central line AC local"))
-    assert fares.to_buy([ac]) == ["train.a70.s10"]
+    assert fares.to_buy(rides) == ["train", "1", "7/2A"]
+    # Also if we don't know the price
     assert fares.to_buy([ride("rail:DR", "rail:VSH"), metro("a:l1", "d", "1")]) == ["train", "1"]
 
 
-def test_both_ways_is_only_in_the_ticket_message():
-    text = plain(render.tickets(["train.s10.f60", "1.m20", "bus"], "en"))
-    assert "Second class: ₹10 · both ways ₹20\nFirst class: ₹60 · both ways ₹120" in text
-    assert "₹20 · both ways ₹40" in text
-    assert "both ways" not in render.fare([TRAIN], "en")
+CHAT_1, CHAT_2A = "https://wa.me/919670008889?text=Hi", "https://wa.me/918652635500?text=Hi"
 
 
-def test_the_same_seller_is_named_once():
-    text = plain(render.tickets(["2A.m20", "7/2A.m30", "train.s5", "train.s5"], "en"))
-    assert text.count("Metro line 2A") == 1 and text.count("RailOne") == 1
-    assert text.count("₹5 ·") == 1
+@pytest.mark.parametrize(
+    "needed, expected",
+    [
+        (["train"], [("🎟️ Buy ticket", render.RAILONE)]),
+        (["2A/7"], [("🎟️ Buy ticket", CHAT_2A)]),
+        (["train", "1"], [("🎟️ Train ticket", render.RAILONE), ("🎟️ Metro 1 ticket", CHAT_1)]),
+        # One chat sells tickets for both lines
+        (["2A", "7"], [("🎟️ Metro 2A ticket", CHAT_2A)]),
+        # The bus is paid on board, and this metro has no chat that we know of
+        (["train", "bus"], [("🎟️ Train ticket", render.RAILONE)]),
+        (["train", "NM1"], [("🎟️ Train ticket", render.RAILONE)]),
+        (["NM1"], []),
+        (["bus"], []),
+        ([], []),
+    ],
+)
+def test_the_button_opens_the_app_or_chat_itself(needed, expected):
+    _, buttons = with_buttons("a trip", Session(tickets=needed, buttons=["later"]))
+    assert [label for label, _ in buttons] == [label for label, _ in expected] + ["⏩ Later times"]
+    assert buttons[:-1] == expected
 
 
-@pytest.mark.parametrize("language", TEXT)
-def test_where_to_buy(language):
-    text = render.tickets(["train.s10.f60", "2A/7.m30", "3", "NM1.m10", "bus"], language)
-    html = to_html(text)
-    assert html.count("https://wa.me/") == 2  # lines 2A and 7 share a number
-    assert "https://wa.me/918652635500?text=Hi" in html
-    assert f'<a href="{render.RAILONE}">' in html
-    assert "BEST" in text and "\x01" not in plain(text)
-
-
-def press(data: str) -> tuple[list, dict]:
+def sent(run) -> list:
     calls = []
 
     def respond(request):
         calls.append((request.url.path.split("/")[-1], json.loads(request.content)))
         return httpx.Response(200, json={"ok": True, "result": True})
 
-    telegram = Telegram("1:x", httpx.AsyncClient(transport=httpx.MockTransport(respond)))
-    chat = {"id": 42, "type": "private"}
-    pressed = {"id": "1", "data": data, "message": {"message_id": 5, "chat": chat}}
-    asyncio.run(channel.handle_press(pressed, telegram, None, Sessions()))
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    asyncio.run(run(Telegram("1:x", client)))
     return calls
 
 
-def test_the_button_works_on_old_messages_and_the_others_stay():
-    known = ["train.s20.f105.a120", "2A/7.m60", "1.m40", "3.m70", "M.m40", "NM1.m30", "bus"]
-    session = Session(tickets=known, buttons=["later"])
-    _, buttons = with_buttons("a trip", session)
-    assert [label for label, _ in buttons] == ["🎟️ Buy ticket", "⏩ Later times"]
-    data = buttons[0][1]
-    assert data.startswith(TICKET) and len(data.encode()) <= 64  # the most Telegram allows
-    calls = press(data)
-    assert [method for method, _ in calls] == ["answerCallbackQuery", "sendMessage"]
-    assert "RailOne" in calls[1][1]["text"]
+@pytest.mark.parametrize("language", TEXT)
+def test_telegram_gets_it_as_a_link(language):
+    buttons = render.ticket_buttons(["train", "1"], language)
+    [(_, message)] = sent(lambda telegram: telegram.send_text(42, "a trip", buttons))
+    [row] = message["reply_markup"]["inline_keyboard"]
+    assert [set(key) for key in row] == [{"text", "url"}] * 2
 
 
-def test_no_button_without_a_trip():
-    assert with_buttons("hello", Session())[1] == []
-
-
-@pytest.mark.parametrize(
-    "data", ["ticket:", "ticket:xx:", "ticket:en:<b>", "ticket:en:train.s.x9.s<b>"]
-)
-def test_strange_data_does_no_harm(data):
-    assert [method for method, _ in press(data)] == ["answerCallbackQuery", "sendMessage"]
+def test_a_button_from_before_sends_no_message():
+    """They used to answer with a message about tickets."""
+    chat = {"id": 42, "type": "private"}
+    pressed = {"id": "1", "data": "ticket:en:train.s10", "message": {"message_id": 5, "chat": chat}}
+    calls = sent(lambda telegram: channel.handle_press(pressed, telegram, None, Sessions()))
+    assert "sendMessage" not in [method for method, _ in calls]
+    assert "older question" in calls[0][1]["text"]

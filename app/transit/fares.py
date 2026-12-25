@@ -100,24 +100,12 @@ class Fares:
         return found
 
     def to_buy(self, rides: Iterable[Ride]) -> list[str]:
-        """Short enough for a button: "train.s10.f60" is a train ticket for 10 rupees in second
-        class or 60 in first, and "2A/7.m30" one for metro lines 2A and 7."""
+        """The tickets for a trip: "train", or the metro lines that one covers, as "2A/7"."""
         found = []
-        for same, bought in self._parts(rides):
-            train = same[0].stop.startswith("rail:")
+        for same, _ in self._parts(rides):
             lines = dict.fromkeys(ride.line[0] for ride in same if ride.line[0])
-            name = "train" if train else "/".join(lines)
-            if not name:
-                continue
-            if not train:
-                prices = {"m": sum(ticket.price for ticket in bought)}
-            elif bought:
-                [ticket] = bought
-                usual = {"s": ticket.price, "f": ticket.first_class}
-                prices = {"a": ticket.price, "s": ticket.ordinary} if ticket.ac else usual
-            else:
-                prices = {}
-            found.append(".".join([name, *(f"{kind}{p}" for kind, p in prices.items() if p)]))
+            name = "train" if same[0].stop.startswith("rail:") else "/".join(lines)
+            found += [name] if name else []
         return found
 
     def _train(self, rides: list[Ride]) -> Ticket | None:

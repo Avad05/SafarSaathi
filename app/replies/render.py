@@ -36,21 +36,12 @@ TEXT = {
         "menu_privacy": "What happens to your data",
         "menu_delete": "Delete my data",
         "btn_ticket": "🎟️ Buy ticket",
+        "ticket_train": "🎟️ Train ticket",
+        "ticket_metro": "🎟️ Metro {n} ticket",
         "fare_classes": "₹{p} · first class ₹{f}",
         "fare_ac": "AC ₹{p}",
         "fare_ac_or": "AC ₹{p} · ordinary train ₹{o}",
         "fare_bus": "{x} + bus fare",
-        "tickets": "Buy your ticket",
-        "tk_train": "Local train",
-        "tk_app": "Open the RailOne app",
-        "tk_chat": "Buy on WhatsApp (send the “Hi”)",
-        "tk_station": "At the station",
-        "tk_bus": "Pay the conductor. On BEST buses you can also scan the QR code and pay with Google Pay, PhonePe, Paytm or WhatsApp.",
-        "tk_check": "Both ways means two single fares. Prices can change, so check before you pay.",
-        "tk_s": "Second class: **₹{p}** · both ways ₹{r}",
-        "tk_f": "First class: **₹{p}** · both ways ₹{r}",
-        "tk_a": "AC local: **₹{p}** · both ways ₹{r}",
-        "tk_m": "**₹{p}** · both ways ₹{r}",
         "hour": "1 h {n} min",
         "al_line": "not running",
         "al_closed": "{x} closed",
@@ -243,21 +234,12 @@ TEXT = {
         "menu_privacy": "आपके डेटा का क्या होता है",
         "menu_delete": "मेरा डेटा हटाएँ",
         "btn_ticket": "🎟️ टिकट खरीदें",
+        "ticket_train": "🎟️ ट्रेन का टिकट",
+        "ticket_metro": "🎟️ मेट्रो {n} का टिकट",
         "fare_classes": "₹{p} · फ़र्स्ट क्लास ₹{f}",
         "fare_ac": "AC ₹{p}",
         "fare_ac_or": "AC ₹{p} · साधारण ट्रेन ₹{o}",
         "fare_bus": "{x} + बस का किराया",
-        "tickets": "टिकट खरीदें",
-        "tk_train": "लोकल ट्रेन",
-        "tk_app": "RailOne ऐप खोलें",
-        "tk_chat": "WhatsApp पर खरीदें (“Hi” भेजें)",
-        "tk_station": "स्टेशन पर",
-        "tk_bus": "कंडक्टर को पैसे दें। BEST की बसों में QR कोड स्कैन करके Google Pay, PhonePe, Paytm या WhatsApp से भी पैसे दे सकते हैं।",
-        "tk_check": "आना-जाना यानी दो बार का एक तरफ़ का किराया। किराया बदल सकता है, इसलिए पैसे देने से पहले देख लें।",
-        "tk_s": "सेकंड क्लास: **₹{p}** · आना-जाना ₹{r}",
-        "tk_f": "फ़र्स्ट क्लास: **₹{p}** · आना-जाना ₹{r}",
-        "tk_a": "AC लोकल: **₹{p}** · आना-जाना ₹{r}",
-        "tk_m": "**₹{p}** · आना-जाना ₹{r}",
         "hour": "1 घंटा {n} मिनट",
         "al_line": "सेवा बंद",
         "al_closed": "{x} बंद",
@@ -450,21 +432,12 @@ TEXT = {
         "menu_privacy": "तुमच्या डेटाचे काय होते",
         "menu_delete": "माझा डेटा हटवा",
         "btn_ticket": "🎟️ तिकीट काढा",
+        "ticket_train": "🎟️ ट्रेनचे तिकीट",
+        "ticket_metro": "🎟️ मेट्रो {n} चे तिकीट",
         "fare_classes": "₹{p} · फर्स्ट क्लास ₹{f}",
         "fare_ac": "AC ₹{p}",
         "fare_ac_or": "AC ₹{p} · साधी लोकल ₹{o}",
         "fare_bus": "{x} + बसचे भाडे",
-        "tickets": "तिकीट काढा",
-        "tk_train": "लोकल ट्रेन",
-        "tk_app": "RailOne ॲप उघडा",
-        "tk_chat": "WhatsApp वर काढा (“Hi” पाठवा)",
-        "tk_station": "स्थानकावर",
-        "tk_bus": "कंडक्टरकडे पैसे द्या. BEST च्या बसमध्ये QR कोड स्कॅन करून Google Pay, PhonePe, Paytm किंवा WhatsApp ने देखील पैसे देता येतात.",
-        "tk_check": "जाऊन-येऊन म्हणजे एकेरी भाड्याच्या दुप्पट. भाडे बदलू शकते, म्हणून पैसे देण्याआधी तपासा.",
-        "tk_s": "सेकंड क्लास: **₹{p}** · जाऊन-येऊन ₹{r}",
-        "tk_f": "फर्स्ट क्लास: **₹{p}** · जाऊन-येऊन ₹{r}",
-        "tk_a": "AC लोकल: **₹{p}** · जाऊन-येऊन ₹{r}",
-        "tk_m": "**₹{p}** · जाऊन-येऊन ₹{r}",
         "hour": "1 तास {n} मिनिटे",
         "al_line": "सेवा बंद",
         "al_closed": "{x} बंद",
@@ -683,10 +656,9 @@ EMOJI = {
 }  # fmt: skip
 TRAIN, METRO_TRAIN = "🚆", "🚇"
 TICKET = "🎟️"
-# The railways tell phones to open this address in their app, if it is installed. If not, it leads to
-# the app's page in the right store. No other address of theirs does this
-RAILONE = "https://devaaikyam.indianrailways.gov.in/shotsClient/app/regisHelpAndSupport"
-PRICE = re.compile(r"[sfam][0-9]{1,4}")  # as in Fares.to_buy
+# Our own page, web/railone/index.html. It asks for the RailOne app, but on the Android phone we
+# tried, RailOne took no link at all, so it leads to the Play Store, where people press "Open"
+RAILONE = "https://avad05.github.io/open-railone/"
 # Where each metro line sells tickets on WhatsApp. From news reports that quote the operators
 METRO_CHATS = {"1": "919670008889", "2A": "918652635500", "7": "918652635500", "3": "919873016836"}
 
@@ -1023,7 +995,7 @@ def fare(rides: tuple[Ride, ...], language: str, by_bus: bool = False) -> str:
     if len(bought) > 1:
         parts = " + ".join(f"{VEHICLES[ticket.kind]} {price(ticket)}" for ticket in bought)
         text = f"₹{sum(ticket.price for ticket in bought)} ({parts})"
-    elif by_bus:  # keep it short: the other class is in the message about tickets
+    elif by_bus:  # keep it short: only the cheapest class
         text = price(bought[0])
     elif bought[0].ac and bought[0].ordinary:
         text = say("fare_ac_or", language, p=bought[0].price, o=bought[0].ordinary)
@@ -1745,39 +1717,17 @@ def deleted(language: str) -> str:
     return f"{say('deleted', language)}\n\n{say('deleted_not', language)}"
 
 
-def tickets(needed: list[str], language: str) -> str:
-    """What each ticket costs, one way and both ways, and where to buy it. We never handle the
-    money ourselves. `needed` is from Fares.to_buy, or "bus"."""
-    parts = [bold(f"{TICKET} {say('tickets', language)}")]
-    bus = False
-    names: dict[str | None, list[str]] = {}  # who sells it -> metro lines
-    costs: dict[str | None, list[str]] = {}
-    for one in needed:
-        name, *prices = one.split(".")
-        shown = [
-            say(f"tk_{kind[0]}", language, p=kind[1:], r=2 * int(kind[1:]))
-            for kind in prices
-            if PRICE.fullmatch(kind)
-        ]
-        if name == "bus":
-            bus = True
-            continue
-        lines = [] if name == "train" else name.split("/")
-        seller = "train" if name == "train" else METRO_CHATS.get(lines[0])
-        names[seller] = list(dict.fromkeys([*names.get(seller, []), *lines]))
-        costs[seller] = list(dict.fromkeys([*costs.get(seller, []), *shown]))
-    for seller, lines in names.items():
-        title = f"{METRO_TRAIN} {bold(line_names(tuple(lines), language))}"
-        where = say("tk_station", language)
-        if seller == "train":
-            title = f"{TRAIN} {bold(say('tk_train', language))}"
-            where = link(say("tk_app", language), RAILONE)
-        elif seller:
-            where = link(say("tk_chat", language), f"https://wa.me/{seller}?text=Hi")
-        parts.append("\n".join([title, *costs[seller], where]))
-    if bus:
-        title = bold(TEXT[language]["bus"].format(r="").strip())
-        parts.append(f"{VEHICLES['bus']} {title}\n{say('tk_bus', language)}")
-    if names:
-        parts.append(italic(say("tk_check", language)))
-    return "\n\n".join(parts)
+def ticket_buttons(needed: list[str], language: str) -> list[tuple[str, str]]:
+    """A label and a link for each ticket that is sold in an app or chat. We never handle the money
+    ourselves. `needed` is from Fares.to_buy, and "bus", which is paid on board."""
+    found = {}
+    for name in needed:
+        chat = METRO_CHATS.get(name.split("/")[0])
+        if name == "train":
+            found.setdefault(RAILONE, say("ticket_train", language))
+        elif chat:
+            url = f"https://wa.me/{chat}?text=Hi"
+            found.setdefault(url, say("ticket_metro", language, n=name))
+    if len(set(needed)) == 1:  # it covers the whole trip
+        found = dict.fromkeys(found, say("btn_ticket", language))
+    return [(label, url) for url, label in found.items()]
