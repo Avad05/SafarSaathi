@@ -9,7 +9,7 @@ import pytest
 
 from app import orchestrator
 from app.transit.metro import Metro
-from app.transit.otp import IST, Journey, Ride
+from app.transit.otp import IST, Journey, Ride, _stay_on
 
 NOON = datetime(2026, 12, 24, 12, 0, tzinfo=IST)  # a Thursday
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -96,3 +96,24 @@ def test_the_planners_trip_for_every_minute_becomes_one(metro, monkeypatch):
     assert [(j.starts.minute, j.rides[0].every) for j in kept] == [(7, 7)]
     timed = [trip(7, ("1", "Line 1")), trip(14, ("1", "Line 1"))]
     assert len(orchestrator._without_repeats(timed, NOON, False)) == 2
+
+
+def test_which_stations_have_gaps(metro):
+    assert metro.has_gaps("metro:dadar")
+    assert not metro.has_gaps("rail:DR")
+
+
+def test_staying_on_the_same_metro_is_one_ride():
+    def ride(line, a, b, leaves, arrives) -> Ride:
+        times = (NOON + timedelta(minutes=m) for m in (leaves, arrives))
+        return Ride("SUBWAY", (line, None), "Aarey", a, b, *times)
+
+    rides = ride("3", "CSMT", "BKC", 0, 20), ride("3", "BKC", "SEEPZ", 24, 40)
+    change = ride("1", "SEEPZ", "Saki Naka", 50, 55)
+    trip = Journey(NOON, NOON, (*rides, change), "a", "b", 0, 0, (0, 4))
+    joined = _stay_on(trip)
+    assert [(r.origin, r.destination) for r in joined.rides] == [
+        ("CSMT", "SEEPZ"),
+        ("SEEPZ", "Saki Naka"),
+    ]
+    assert joined.walks == (4,)

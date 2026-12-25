@@ -39,6 +39,16 @@ Walking times between stations are in `otp/interchanges.csv`. If you time one yo
 
 Stop it with `docker compose --profile otp down` to get the memory back.
 
+**Updates.** The bot looks for new timetables by itself while it is running: between 1 and 5 at night, or at any time if the last check was over 3 days ago. If there is something new, or the planner's graph is over 21 days old, it builds and checks everything, then swaps it in. Docker must be running for the planner's part. What happened is in `data/update.log`. If anything fails, the bot keeps the data it has.
+
+To turn that off, put `AUTO_UPDATE=false` in `.env`. To update right now:
+
+```powershell
+uv run python -m pipeline.update
+```
+
+It warns everyone in `TELEGRAM_TESTERS` once a day when a timetable has less than two weeks left.
+
 ## 4. Gemini test
 
 Typed questions:
@@ -71,7 +81,7 @@ uv run python -m eval.run_eval --clips data/clips --transcribe
    docker compose --profile otp up -d otp
    ```
 
-   Make the bus file, `data/buses.sqlite`. It takes about 25 seconds, and is needed again after every new download. If yours is from before 24 December, make it again, or the bot can't find bus stops near a location:
+   Make the bus file, `data/buses.sqlite`. It takes about 25 seconds. Updates make it again by themselves. If yours is from before 24 December, make it again, or the bot can't find bus stops near a location:
 
    ```powershell
    uv run python -m pipeline.build_buses
@@ -92,6 +102,8 @@ uv run python -m eval.run_eval --clips data/clips --transcribe
 4. Open your bot in Telegram, press **Start**, and send it any question. It replies with your Telegram ID.
 5. Put the team's IDs in `.env`, separated by commas, as `TELEGRAM_TESTERS`. Stop the bot with Ctrl+C and start it again.
 6. Ask about trains, the metro or buses, typed or by voice, such as "When is the next train from Kanjurmarg to Kalyan". Or share your location (📎, then Location) to see what is near you.
+
+Reminders are only sent while the bot is running. If it was off, it says so when it starts again. They are kept, encrypted, in `data/reminders.sqlite`, and a new bot token makes old ones unreadable.
 
 The bot's picture is `docs/brand/bot.png`. Upload it by sending `/setuserpic` to @BotFather.
 

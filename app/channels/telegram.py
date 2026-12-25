@@ -10,20 +10,25 @@ import asyncio
 import logging
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime
 from secrets import token_hex
 
 import httpx
 
 from app.config import settings
 from app.orchestrator import OnMap, answer, on_map, share
+from app.reminding import due
 from app.replies.markup import to_html
 from app.replies.render import directions, say
+from app.sessions.reminders import reminders
 from app.sessions.store import Session, Sessions
 from app.stops.landmarks import pin
 from app.stops.resolver import Stations
+from app.transit.otp import IST
 from app.understanding.backups import Reader, bot_reader
 from app.understanding.gemini import Audio
 from app.understanding.schema import Query
+from app.updates import forget_old_data, keep_updated, version
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +37,8 @@ WAIT_SECONDS = 50  # how long Telegram holds a request open when there is nothin
 LONGEST_VOICE_NOTE = 60  # seconds
 TYPING_SECONDS = 4  # Telegram hides "typing..." after 5
 MAP = "map:"  # how the data of a button for a place starts
+UNSET = "unset:"  # and of one that cancels a reminder
+REMIND_SECONDS = 10  # how often to look for reminders to send
 BUTTONS_IN_A_ROW = 2  # a third would cut the words off on a phone
 Buttons = list[tuple[str, str]]  # label, and what Telegram sends us when it is pressed
 Reply = tuple[str, Buttons]
@@ -74,8 +81,9 @@ class Telegram:
         if buttons:
             keys = [{"text": label, "callback_data": data} for label, data in buttons]
             # Places have long names, so each gets a row of its own
-            places = [[key] for key in keys if key["callback_data"].startswith(MAP)]
-            keys = [key for key in keys if not key["callback_data"].startswith(MAP)]
+            alone = (MAP, UNSET)
+            places = [[key] for key in keys if key["callback_data"].startswith(alone)]
+            keys = [key for key in keys if not key["callback_data"].startswith(alone)]
             rows = [keys[i : i + BUTTONS_IN_A_ROW] for i in range(0, len(keys), BUTTONS_IN_A_ROW)]
             rows = places + rows
             extra["reply_markup"] = {"inline_keyboard": rows}
@@ -131,6 +139,7 @@ def with_buttons(text: str, session: Session) -> Reply:
     language = session.question.language if session.question else "en"
     return text, [
         *((label, f"{MAP}{language}:{code}") for label, code in session.places),
+        *((label, f"{UNSET}{language}:{one}") for label, one in session.unset),
         *((say(f"btn_{name}", language), f"{session.reply_id}:{name}") for name in session.buttons),
     ]
 
@@ -216,6 +225,9 @@ async def handle_press(
     if press.get("data", "").startswith(MAP):
         await show_map(press, telegram, stations)
         return
+    if press.get("data", "").startswith(UNSET):
+        await cancel_reminder(press, telegram)
+        return
     reply_id, _, button = press.get("data", "").partition(":")
     session = sessions.get(chat)
     async with session.lock:
@@ -255,8 +267,62 @@ async def show_map(press: dict, telegram: Telegram, stations: Stations) -> None:
         log.error("Could not show a map: %s", error)
 
 
+async def cancel_reminder(press: dict, telegram: Telegram) -> None:
+    """Works however old the message is. The buttons for their other reminders stay."""
+    language, _, reminder_id = press["data"].removeprefix(UNSET).partition(":")
+    language = language if language in ("en", "hi", "mr") else "en"
+    message, chat = press["message"], press["message"]["chat"]["id"]
+    mine = any(reminder.id == reminder_id for reminder in reminders.of(chat))
+    if mine:
+        reminders.remove(reminder_id)
+    rows = message.get("reply_markup", {}).get("inline_keyboard", [])
+    rows = [row for row in rows if all(key.get("callback_data") != press["data"] for key in row)]
+    text = say("reminder_off" if mine else "old_reminder", language)
+    try:
+        await telegram.call("answerCallbackQuery", callback_query_id=press["id"], text=text)
+        await telegram.call(
+            "editMessageReplyMarkup",
+            chat_id=chat,
+            message_id=message["message_id"],
+            reply_markup={"inline_keyboard": rows},
+        )
+    except TelegramError as error:
+        log.warning("%s", error)
+    if mine:
+        await send(telegram, chat, text)
+
+
+async def send_reminders(telegram: Telegram, now: datetime) -> None:
+    for reminder, text in await due(now):
+        try:
+            await telegram.send_text(reminder.chat, text)
+        except TelegramError as error:
+            log.error("Could not send a reminder: %s", error)
+            if error.status not in (400, 403):  # they blocked us, or left
+                continue  # try again soon
+        reminders.remove(reminder.id)
+
+
+async def keep_reminding(telegram: Telegram) -> None:
+    while True:
+        try:
+            await send_reminders(telegram, datetime.now(IST))
+        except Exception as error:  # noqa: BLE001, one bad reminder must not stop the rest
+            log.error("Could not look for reminders: %s", type(error).__name__)
+        await asyncio.sleep(REMIND_SECONDS)
+
+
+async def tell_team(telegram: Telegram, text: str) -> None:
+    for chat in settings.telegram_tester_ids:
+        try:
+            await telegram.send_text(chat, text)
+        except TelegramError as error:
+            log.warning("Could not warn a teammate: %s", error)
+
+
 async def poll(telegram: Telegram, reader: Reader, stations: Stations) -> None:
     offset, running, sessions = 0, set(), Sessions()
+    loaded = version()
     while True:
         try:
             updates = await telegram.call(
@@ -271,6 +337,11 @@ async def poll(telegram: Telegram, reader: Reader, stations: Stations) -> None:
             log.warning("%s. Trying again in 5 seconds", error)
             await asyncio.sleep(5)
             continue
+        if not running and version() != loaded:  # never halfway through an answer
+            loaded = version()
+            forget_old_data()
+            stations = await asyncio.to_thread(Stations)
+            log.info("Loaded new timetables")
         for update in updates:
             offset = update["update_id"] + 1  # tells Telegram we have this one
             if "message" in update:
@@ -306,7 +377,15 @@ async def main() -> None:
             reader = bot_reader()
             names = [backup.name for backup in reader.backups]
             log.info("Backups for Gemini: %s", ", ".join(names) or "none")
-            await poll(telegram, reader, stations)
+            beside = [
+                asyncio.create_task(keep_reminding(telegram)),
+                asyncio.create_task(keep_updated(lambda text: tell_team(telegram, text))),
+            ]
+            try:
+                await poll(telegram, reader, stations)
+            finally:
+                for task in beside:
+                    task.cancel()
         except TelegramError as error:
             hint = " Check TELEGRAM_TOKEN in .env" if error.status in (401, 404) else ""
             sys.exit(f"Telegram refused: {error}.{hint}")

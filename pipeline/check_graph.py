@@ -25,6 +25,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 PLACES = {
     "Andheri": (19.1197, 72.8464),
     "Borivali": (19.2290, 72.8573),
+    "CSMT": "rail:CSMT",
     "Churchgate": (18.9353, 72.8272),
     "Dadar": "rail:DR",
     "Ghatkopar": (19.0860, 72.9081),
@@ -40,6 +41,7 @@ JOURNEYS = [
     ("Dadar", "Thane"),
     ("Borivali", "Vashi"),
     ("Kurla", "Panvel"),
+    ("Dadar", "CSMT"),
 ]
 
 PLAN = """

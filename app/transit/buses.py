@@ -54,6 +54,8 @@ class Bus:
     live: bool
     walk_before: int = 0  # minutes from the station to the bus stop, and back at the other end
     walk_after: int = 0
+    stop: str = ""  # stop ID and trip ID, to look for it in the live feed later
+    trip: str = ""
 
 
 class NoBusData(Exception):
@@ -75,7 +77,11 @@ class Buses:
         if not self._db:
             if not self._path.exists():
                 raise NoBusData("Run: uv run python -m pipeline.build_buses")
-            self._db = sqlite3.connect(self._path)
+            # A copy in memory, or Windows would not let an update replace the file
+            file = sqlite3.connect(f"{self._path.resolve().as_uri()}?mode=ro", uri=True)
+            self._db = sqlite3.connect(":memory:")
+            file.backup(self._db)
+            file.close()
             self._stops = dict(self._db.execute("SELECT id, name FROM stops"))
             try:
                 rows = self._db.execute("SELECT id, lat, lon FROM stops")
@@ -85,8 +91,22 @@ class Buses:
                 log.warning("Bus stops near a place: run uv run python -m pipeline.build_buses")
             self._names = BusNames(list(self._stops.items()))
             [last] = self._db.execute("SELECT valid_until FROM meta").fetchone()
+            self._routes = defaultdict(list)  # pattern -> its stops in order, with km so far
+            for pattern, stop, travelled in self._db.execute(
+                "SELECT pattern, stop, km FROM calls ORDER BY pattern, seq"
+            ):
+                self._routes[pattern].append((stop, travelled))
+            self._stations = defaultdict(list)  # stop -> the stations near it
+            self._around: dict[str, dict[str, float]] = {}  # station -> the stops near it
+            for station, stop, away in self._db.execute("SELECT station, stop, km FROM near"):
+                self._stations[stop].append((station, away))
+                self._around.setdefault(station, {})[stop] = away
             self._last_day = datetime.strptime(last, "%Y%m%d").date()
         return self._db
+
+    def reload(self) -> None:
+        """Read the file again the next time it is needed."""
+        self._db = None
 
     def find(self, name: str, stations: Stations) -> BusStops | None:
         """Bus stops near the station with this name, or else with this name themselves."""
@@ -116,6 +136,36 @@ class Buses:
         """The name of a stop, and where it is."""
         self._open()
         return (self._stops[stop], *self._at[stop]) if stop in self._at else None
+
+    def where(self, place: BusStops) -> list[tuple[float, float]]:
+        self._open()
+        return [self._at[stop] for stop in place.stops if stop in self._at]
+
+    def links(self, place: BusStops, back: bool = False) -> dict[str, tuple[float, BusStops]]:
+        """Stations with a direct bus from this place: the minutes it takes with the walks, and
+        the bus stops there. With `back`, stations with a direct bus to this place."""
+        self._open()
+        best: dict[str, float] = {}
+        for calls in self._routes.values():
+            walk = travelled = None
+            for stop, along in reversed(calls) if back else calls:
+                if stop in place.stops:
+                    away = place.stops[stop] * WALK_MINUTES
+                    # Board here if it beats having boarded earlier
+                    rode = abs(along - travelled) / SPEED_KMH * 60 if walk is not None else 0
+                    if walk is None or away < walk + rode:
+                        walk, travelled = away, along
+                if walk is None:
+                    continue
+                for station, away in self._stations.get(stop, ()):
+                    ride = abs(along - travelled) / SPEED_KMH * 60
+                    if ride:
+                        minutes = walk + ride + away * WALK_MINUTES
+                        best[station] = min(minutes, best.get(station, minutes))
+        return {
+            station: (minutes, BusStops(self._around[station], station))
+            for station, minutes in best.items()
+        }
 
     def by_name(self, stops: dict[str, float]) -> dict[str, BusStops]:
         """The two sides of a road are two stops with one name."""
@@ -175,6 +225,8 @@ class Buses:
                         update is not None,
                         round(origin.stops[a[0]] * WALK_MINUTES),
                         round(destination.stops[b[0]] * WALK_MINUTES) if b else 0,
+                        a[0],
+                        trip,
                     )
                     # A trip can appear once for each way of matching its stops
                     if trip not in found or bus.departs < found[trip].departs:
@@ -185,6 +237,12 @@ class Buses:
             key = (bus.route, bus.towards, bus.origin, bus.departs.replace(second=0))
             unique.setdefault(key, bus)
         return sorted(unique.values(), key=lambda x: x.departs)
+
+    async def live(self, trip: str, stop: str) -> tuple[bool, datetime | None]:
+        """Whether the feed has this bus, and when it leaves this stop, if it is still to come."""
+        update = (await self._updates()).get(trip)
+        time = update.get(stop) if update else None
+        return update is not None, datetime.fromtimestamp(time, IST) if time else None
 
     def _patterns(self, db, origin: BusStops, destination: BusStops | None) -> dict:
         """Pattern -> (stop, position, km) to board and to get off, for the least riding

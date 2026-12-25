@@ -2,7 +2,7 @@
 {"text": "how do i reach gateway of india from borivali", "language": "en", "intent": "plan_trip", "origin": ["borivali"], "destination": ["gateway of india"], "mode": "any"}
 {"text": "Next 332 bus at Kurla depot?", "language": "en", "intent": "next_arrival", "origin": ["Kurla depot"], "destination": [null], "mode": "bus"}
 {"text": "Which metro station is closest to me", "language": "en", "intent": "nearest_stop", "origin": [null], "destination": [null], "mode": "metro"}
-{"text": "Remind me 10 minutes before the 6:15 pm Virar local from Dadar", "language": "en", "intent": "set_reminder", "origin": ["Dadar"], "destination": ["Virar", null], "mode": "train"}
+{"text": "Remind me 10 minutes before the 6:15 pm Virar local from Dadar", "language": "en", "intent": "set_reminder", "origin": ["Dadar"], "destination": ["Virar", null], "mode": "train", "minutes_before": 10, "time_type": "depart_at"}
 {"text": "Is the harbour line running today?", "language": "en", "intent": "service_alert", "origin": [null], "destination": [null], "mode": "train"}
 {"text": "How long will it take from Thane to Mulund West by bus", "language": "en", "intent": "plan_trip", "origin": ["Thane"], "destination": ["Mulund West"], "mode": "bus"}
 {"text": "Write me a poem about the monsoon", "language": "en", "intent": "out_of_scope", "origin": [null], "destination": [null], "mode": "any"}
@@ -12,7 +12,7 @@
 {"text": "Malad se Bandra jaane ka sabse accha tarika kya hai", "language": "hi", "intent": "plan_trip", "origin": ["Malad"], "destination": ["Bandra"], "mode": "any"}
 {"text": "यहाँ से सबसे नज़दीकी बस स्टॉप कौन सा है?", "language": "hi", "intent": "nearest_stop", "origin": [null], "destination": [null], "mode": "bus"}
 {"text": "Kalyan ke liye next fast local kab milegi CSMT se", "language": "hi", "intent": "next_arrival", "origin": ["CSMT"], "destination": ["Kalyan"], "mode": "train"}
-{"text": "मुझे शाम 5 बजे वाली पनवेल लोकल से 15 मिनट पहले याद दिला देना", "language": "hi", "intent": "set_reminder", "origin": [null], "destination": ["पनवेल", null], "mode": "train"}
+{"text": "मुझे शाम 5 बजे वाली पनवेल लोकल से 15 मिनट पहले याद दिला देना", "language": "hi", "intent": "set_reminder", "origin": [null], "destination": ["पनवेल", null], "mode": "train", "minutes_before": 15, "time_type": "depart_at"}
 {"text": "क्या आज सेंट्रल लाइन पर ट्रेनें लेट चल रही हैं?", "language": "hi", "intent": "service_alert", "origin": [null], "destination": [null], "mode": "train"}
 {"text": "सीएसएमटी से जुहू बीच बस से जाने में कितना टाइम लगेगा", "language": "hi", "intent": "plan_trip", "origin": ["सीएसएमटी"], "destination": ["जुहू बीच"], "mode": "bus"}
 {"text": "Aaj IPL ka match kaun jeeta?", "language": "hi", "intent": "out_of_scope", "origin": [null], "destination": [null], "mode": "any"}
@@ -23,7 +23,7 @@
 {"text": "मला सीप्झला जायचं आहे, बोरिवलीवरून कसं जाऊ?", "language": "mr", "intent": "plan_trip", "origin": ["बोरिवली"], "destination": ["सीप्झ"], "mode": "any"}
 {"text": "Dombivli varun Ghatkopar la pudhchi train kadhi aahe", "language": "mr", "intent": "next_arrival", "origin": ["Dombivli"], "destination": ["Ghatkopar"], "mode": "train"}
 {"text": "जवळचं रेल्वे स्टेशन कुठे आहे?", "language": "mr", "intent": "nearest_stop", "origin": [null], "destination": [null], "mode": "train"}
-{"text": "उद्या सकाळी ८ च्या विरार लोकलची आठवण करून दे", "language": "mr", "intent": "set_reminder", "origin": [null], "destination": ["विरार", null], "mode": "train"}
+{"text": "उद्या सकाळी ८ च्या विरार लोकलची आठवण करून दे", "language": "mr", "intent": "set_reminder", "origin": [null], "destination": ["विरार", null], "mode": "train", "time_type": "depart_at"}
 {"text": "मेट्रो ३ आज बंद आहे का?", "language": "mr", "intent": "service_alert", "origin": [null], "destination": [null], "mode": "metro"}
 {"text": "Sion hospital la dadar pasun konti bus jate", "language": "mr", "intent": "plan_trip", "origin": ["dadar"], "destination": ["Sion hospital"], "mode": "bus"}
 {"text": "आज पाऊस पडेल का?", "language": "mr", "intent": "out_of_scope", "origin": [null], "destination": [null], "mode": "any"}
@@ -40,3 +40,10 @@
 {"text": "yahan paas mein hospital kahan hai", "language": "hi", "intent": "nearest_stop", "origin": [null, "yahan"], "destination": [null], "mode": "any", "service": "hospital"}
 {"text": "जवळचं पोलीस स्टेशन कुठे आहे?", "language": "mr", "intent": "nearest_stop", "origin": [null], "destination": [null], "mode": "any", "service": "police"}
 {"text": "how do I get to KEM hospital from Thane", "language": "en", "intent": "plan_trip", "origin": ["Thane"], "destination": ["KEM hospital"], "mode": "any"}
+{"text": "cancel my reminder", "language": "en", "intent": "my_reminders", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "मेरे रिमाइंडर दिखाओ", "language": "hi", "intent": "my_reminders", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "माझी आठवण रद्द कर", "language": "mr", "intent": "my_reminders", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "kal subah 7 baje wali Kalyan se CSMT local ke liye aadha ghanta pehle yaad dilana", "language": "hi", "intent": "set_reminder", "origin": ["Kalyan"], "destination": ["CSMT"], "mode": "train", "minutes_before": 30, "time_type": "depart_at"}
+{"text": "is BKC metro station open right now", "language": "en", "intent": "service_alert", "origin": ["BKC", "BKC metro station", "BKC metro"], "destination": [null], "mode": "metro"}
+{"text": "aqua line band hai kya aaj", "language": "hi", "intent": "service_alert", "origin": [null], "destination": [null], "mode": "metro"}
+{"text": "दादरहून ठाण्याच्या लोकल उशिरा आहेत का?", "language": "mr", "intent": "service_alert", "origin": ["दादर"], "destination": ["ठाणे"], "mode": "train"}

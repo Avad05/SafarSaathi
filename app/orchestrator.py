@@ -2,25 +2,33 @@
 
 import asyncio
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+from app.reminding import BEFORE, Shown, can_remind, first_in_time, nearest, remind
 from app.replies import render
 from app.replies.render import say
+from app.sessions.reminders import reminders
 from app.sessions.store import Session
 from app.stops.landmarks import PIN, YOUR_LOCATION, Spot, is_here
 from app.stops.resolver import FARTHEST_KM, FEEDS, Place, Stations
 from app.stops.services import services
-from app.transit import otp
+from app.transit import mixed, otp
+from app.transit.alerts import Alert, alerts, lines_in, station_id
 from app.transit.buses import WALK_MINUTES, Bus, BusStops, NoBusData, buses
 from app.transit.metro import metro
+from app.transit.mixed import End, Mixed
 from app.transit.otp import IST, Departure, Journey, Ride
 from app.transit.railradar import LOOK_BACK, Status, railradar
 from app.understanding.schema import Query, When
 
 SHOWN = 3
+VIA_COUNT = 12  # when trains are late, the first few may all miss their change
 SHOWN_WAYS = 2
+SHOWN_NOTICES = 2  # above a trip
+SHOWN_ALERTS = 4
 SHOWN_ON_BOARD = 6
 SHOWN_BUSES = 6
 SHOWN_NEARBY = 3  # from each station
@@ -35,6 +43,10 @@ ASKED_KM = 15  # "nearest metro station", even if it is far
 BUS_WINDOW = timedelta(hours=3)  # how long before the time they must arrive to look
 WALKABLE_KM = 1.5
 WORTH_CHANGING = timedelta(minutes=10)  # how much sooner a trip with a change must arrive
+MUCH_LATER = timedelta(minutes=45)  # by bus and train, compared with taking an auto
+NEAR_BUS_KM = 1.3  # how far to look for a bus stop if there is none nearby
+SAME_TRAIN = timedelta(minutes=3)  # "the 6:15" may be the 18:14 we showed
+A_LINE = re.compile(r"(\bline|लाइन|लाईन|मार्ग)$", re.IGNORECASE)
 Statuses = dict[Ride | Departure, Status]
 
 
@@ -44,10 +56,81 @@ async def answer(
     """`session` holds the chat's last question, and is updated for the next one."""
     now = now or datetime.now(IST)
     session = session or Session()
-    session.buttons, session.places = [], []
-    reply = await _answer(query, stations, session, now)
+    session.buttons, session.places, session.unset, session.notices = [], [], [], []
+    shown, session.trains = session.trains, []
+    waiting = session.missing and session.question.intent == "set_reminder" and query.follow_up
+    if query.intent == "my_reminders" and query.minutes_before is None:
+        reply = _my_reminders(query.language, session, now)
+    elif query.intent in ("set_reminder", "my_reminders") or waiting:
+        reply = await _remind(query, shown, stations, session, now)
+    else:
+        reply = await _answer(query, stations, session, now)
+        if session.chat is not None and can_remind(session.trains):
+            session.buttons.append("remind")
     heard = [say("heard", query.language, text=query.heard)] if query.heard else []
-    return "\n\n".join([*heard, reply])
+    notices = sorted(dict.fromkeys(session.notices), key=lambda a: a.kind != "closed")
+    notices = [render.alert(a, now, query.language, stations) for a in notices[:SHOWN_NOTICES]]
+    return "\n\n".join([*heard, *notices, reply])
+
+
+def _my_reminders(language: str, session: Session, now: datetime) -> str:
+    found = reminders.of(session.chat) if session.chat is not None else []
+    session.unset = [(render.cancel_label(r), r.id) for r in found]
+    return render.my_reminders(found, now, language)
+
+
+async def _remind(
+    query: Query, shown: Shown, stations: Stations, session: Session, now: datetime
+) -> str:
+    """For the train they were just shown, or one we look for first, like any other question."""
+    language, old = query.language, session.question
+    if session.chat is None:
+        return say("not_yet", language)
+    waiting = session.missing and old.intent == "set_reminder" and query.follow_up
+    before = query.minutes_before
+    if waiting and before is None:
+        before = old.minutes_before
+    about_shown = shown and query.follow_up and not (waiting or query.via or query.route)
+    if about_shown:
+        ends = "origin", "destination"
+        same = all(getattr(query, end) in (None, getattr(old, end)) for end in ends)
+        about_shown = same and query.mode in ("any", old.mode)
+    asked = start_time(query.time, now) if query.time.type == "depart_at" else None
+    if about_shown and asked:
+        about_shown = abs(nearest(shown, asked)[0].departs - asked) <= SAME_TRAIN
+    if about_shown:
+        session.trains = shown
+    else:
+        intent = "plan_trip" if query.time.type == "arrive_by" else "next_arrival"
+        if waiting:
+            session.question = old.model_copy(update={"intent": intent})
+        reply = await _answer(query.model_copy(update={"intent": intent}), stations, session, now)
+        session.buttons, session.places = [], []
+        if session.missing:  # we asked for a place: go on with the reminder when it comes
+            changes = {"intent": "set_reminder", "minutes_before": before}
+            session.question = session.question.model_copy(update=changes)
+        if not session.trains:
+            return reply
+        time = session.question.time
+        asked = start_time(time, session.time_given) if time.type == "depart_at" else None
+    early = BEFORE if before is None else before
+    any_time = not asked and session.question.time.type != "arrive_by"
+    if any_time and can_remind(session.trains) and not first_in_time(session.trains, early, now):
+        # All we have leaves too soon, so look for the next one
+        kept, trains = (session.question, session.time_given), session.trains
+        when = now + timedelta(minutes=early + 3)
+        time = When(type="depart_at", value=f"{when:%H:%M}")
+        later = {"time": time, "follow_up": False, "intent": "next_arrival"}
+        await _answer(kept[0].model_copy(update=later), stations, session, now)
+        session.question, session.time_given = kept
+        session.buttons, session.places = [], []
+        session.trains = session.trains or trains
+    reply, reminder_id = remind(
+        session.trains, asked, before, session.chat, language, now, stations
+    )
+    if reminder_id:
+        session.unset = [(say("btn_cancel", language), reminder_id)]
+    return reply
 
 
 async def _answer(query: Query, stations: Stations, session: Session, now: datetime) -> str:
@@ -55,14 +138,21 @@ async def _answer(query: Query, stations: Stations, session: Session, now: datet
     simple = {
         "help": "help",
         "out_of_scope": "off_topic",
-        "set_reminder": "not_yet",
-        "service_alert": "not_yet",
     }
     if query.intent in simple:
         return say(simple[query.intent], language)
+    if query.intent == "service_alert":
+        trip = _trip_in_doubt(query, stations, session)
+        if not trip:
+            return await _service(query, stations, now)
+        reply = await _answer(trip, stations, session, now)
+        if session.question.mode == "metro" and not (session.notices or session.missing):
+            reply += f"\n\n{say('no_notices_short', language)}"
+        return reply
     if query.route and query.mode == "any":
         query = query.model_copy(update={"mode": "bus"})
     later = query.time.type == "later"
+    from_door, session.from_door = session.from_door, False
     old, follow_up = session.question, query.follow_up
     query = _with_pin_names(query)
     if session.missing and old.service and follow_up and not query.destination:
@@ -134,7 +224,7 @@ async def _answer(query: Query, stations: Stations, session: Session, now: datet
 
     # Time to reach the station, unless they asked for the trains after those already shown
     ready = start
-    if not arrive_by and not later:
+    if not arrive_by and (from_door or not later):
         ready += _access(places[0], places[0].stops[0], stations)
     try:
         if len(places) == 1:
@@ -160,6 +250,62 @@ async def _answer(query: Query, stations: Stations, session: Session, now: datet
         )
     except otp.PlannerDown:
         return say("down", language)
+
+
+def _trip_in_doubt(query: Query, stations: Stations, session: Session) -> Query | None:
+    """ "Are the trains from Dadar to Thane late?" is best answered with those trains."""
+    named = [query.route, query.origin, query.destination]
+    if query.mode in ("any", "metro") and any(lines_in(name) for name in named):
+        return None
+    old = session.question
+    # The "Central line" is no station
+    ends = [name for name in named[1:] if name and not A_LINE.search(name)]
+    if not ends:
+        about_last = query.follow_up and old and old.origin and query.mode in ("any", old.mode)
+        return query.model_copy(update={"intent": old.intent}) if about_last else None
+    if len(ends) == 1:
+        if query.mode in ("any", "metro") and stations.find(ends[0], "metro"):
+            return None
+        query = query.model_copy(update={"origin": ends[0], "destination": None})
+    return query.model_copy(update={"intent": "next_arrival"})
+
+
+async def _service(query: Query, stations: Stations, now: datetime) -> str:
+    """Whether a metro line or station is closed or late, or all of them."""
+    language = query.language
+    if query.mode in ("train", "bus"):
+        return say("ask_trip", language)
+    found = await alerts.now(now)
+    names = [name for name in (query.origin, query.destination) if name]
+    lines = lines_in(query.route, only_a_number=True)
+    lines = lines or next((some for name in names if (some := lines_in(name))), ())
+    title = render.line_names(lines, language)
+    place = stations.find(names[0], "metro") if names and not lines else None
+    if place:
+        title = stations.name(place.stops[0], language)
+        lines = tuple(line for stop in place.stops for line in metro.lines_at(stop))
+        found = found and [
+            a
+            for a in found
+            if set(a.stops) & set(place.stops) or (not a.stops and set(a.lines) & set(lines))
+        ]
+    elif lines:
+        found = found and [a for a in found if set(a.lines) & set(lines)]
+    if found:
+        found.sort(key=lambda a: (a.starts(now) or now, a.kind == "normal"))
+        shown = [render.alert(a, now, language, stations, True) for a in found[:SHOWN_ALERTS]]
+        reply = "\n\n".join(shown)
+    else:
+        reply = render.no_alerts(title, lines, found is None, language)
+    more = [say("ask_trip", language)] if query.mode == "any" and not (lines or place) else []
+    return "\n\n".join([reply, *more])
+
+
+async def _add_notices(session: Session, trains: list[Ride] | list[Departure], now: datetime):
+    """What they should know about the metro lines we are showing."""
+    if any(train.stop.startswith("metro:") for train in trains):
+        current = await alerts.now(now) or []
+        session.notices += [a for a in current if any(a.on_line(train) for train in trains)]
 
 
 def _with_pin_names(query: Query) -> Query:
@@ -268,6 +414,75 @@ def _bus_stops(name: str, stations: Stations) -> BusStops | None:
     return None
 
 
+async def _bus_and_train(
+    start: datetime, arrive_by: bool, query: Query, stations: Stations, now: datetime
+) -> Mixed | None:
+    """The best trip that takes a bus to a station, from one, or both."""
+    if query.route or query.via or not (query.origin and query.destination):
+        return None
+    mode = query.mode if query.mode in ("train", "metro") else "any"
+    try:
+        ends = [_end(name, mode, stations) for name in (query.origin, query.destination)]
+        if not all(ends):
+            return None
+        return await mixed.find(buses, tuple(ends), start, now, mode, stations, arrive_by)
+    except (NoBusData, otp.PlannerDown):
+        return None
+
+
+def _end(name: str, mode: str, stations: Stations) -> End | None:
+    """The stations here or a walk away. If there are none, the bus stops."""
+    place = stations.find(name, mode) or stations.find(name) or stations.near(name, mode)
+    if place and not place.spot:
+        return End(dict.fromkeys(place.stops, 0))
+    walks = {
+        stop: _access(place, stop, stations) // timedelta(minutes=1)
+        for stop in (place.stops if place else ())
+        if stations.road_km(place.spot, stop) <= WALKABLE_KM
+    }
+    if walks:
+        return End(walks)
+    spot = place.spot if place else stations.spot(name)
+    if spot and (stops := buses.near(spot) or buses.near(spot, NEAR_BUS_KM)):
+        return End({}, BusStops(stops))
+    named = None if name == PIN else buses.find(name, stations)
+    return End({}, named) if named else None
+
+
+async def _show_mixed(
+    trip: Mixed,
+    auto: datetime | None,
+    arrive_by: bool,
+    query: Query,
+    stations: Stations,
+    session: Session,
+    now: datetime,
+) -> str:
+    """`auto` is when they get there, or can set off, with an auto in place of the bus."""
+    session.buttons = ["later", "back", *(["auto"] if auto else [])]
+    session.shown_until, session.from_door = trip.starts, True
+    await _add_notices(session, list(trip.journey.rides), now)
+    train = trip.journey.rides[0]
+    late = delay(train, {train: trip.status}) if trip.status else timedelta(0)
+    session.trains = [(trip.before, trip.starts) if trip.before else (train, trip.starts - late)]
+    session.arrives = trip.ends
+    sooner = auto and (auto - trip.starts if arrive_by else trip.ends - auto) >= WORTH_CHANGING
+    titles = [
+        stations.name(place.stops[0], query.language)
+        if (place := stations.find(name)) and not place.spot
+        else spot.name(query.language)
+        if (spot := stations.spot(name))
+        else name
+        for name in (query.origin, query.destination)
+    ]
+    reply = render.mixed(
+        trip, titles, auto if sooner else None, now, stations, query.language, arrive_by
+    )
+    if query.mode == "bus":
+        reply = f"{say('no_direct_short', query.language)}\n\n{reply}"
+    return reply + _way_back_note(session, now, query.language)
+
+
 async def _buses(
     start: datetime,
     arrive_by: bool,
@@ -275,15 +490,23 @@ async def _buses(
     stations: Stations,
     session: Session,
     now: datetime,
+    direct_only: bool = False,
 ) -> str:
-    """Direct buses only."""
-    language, places, titles = query.language, [], []
+    """Direct buses. Without one, or if it is much slower, a bus and a train.
+
+    `direct_only` means the two were already compared."""
+    trip = None
+    if not direct_only:
+        trip = await _bus_and_train(start, arrive_by, query, stations, now)
+    asked, language, places, titles = start, query.language, [], []
     try:
         for which in ("origin", "destination"):
             name = getattr(query, which)
             if not name:
                 continue
             place = _bus_stops(name, stations)
+            if not place and trip:
+                return await _show_mixed(trip, None, arrive_by, query, stations, session, now)
             if not place:
                 session.ask_for(which)
                 return _unknown("unknown_stop", name, language)
@@ -310,17 +533,32 @@ async def _buses(
         for place, name in zip(places, (query.origin, query.destination), strict=False)
     )
     by_train = ["train"] if destination and all(reachable) else []
+    slower = query.mode == "any" and not _as_good(found, trip, asked, arrive_by)
+    if trip and (not found or slower):
+        reply = await _show_mixed(trip, None, arrive_by, query, stations, session, now)
+        session.buttons += ["bus"] if found else []
+        return reply
     if not found:
         session.buttons = by_train
         return say("no_direct_bus" if destination else "no_buses", language)
     session.buttons = ["later", *(["back"] if destination else []), *by_train]
     shown = found[-SHOWN_BUSES:] if arrive_by else found[:SHOWN_BUSES]
     session.shown_until = shown[-1].departs
+    session.trains = [(bus, bus.departs - timedelta(minutes=bus.walk_before)) for bus in shown]
     session.arrives = shown[0].arrives
     if not any(bus.live for bus in shown) and not arrive_by:
         shown += [bus for bus in found if bus.live][:1]  # the one we are surest of
     walk = query.origin == PIN
     return render.buses(titles, shown, now, language, walk) + _way_back_note(session, now, language)
+
+
+def _as_good(found: list[Bus], trip: Mixed | None, start: datetime, arrive_by: bool) -> bool:
+    """Whether a direct bus is about as good as a trip with a change, or better."""
+    if not trip or not found:
+        return bool(found)
+    if arrive_by:
+        return max(bus.departs for bus in found) >= trip.starts - WORTH_CHANGING
+    return quickest_bus(found, start, trip.ends + WORTH_CHANGING) is not None
 
 
 def _can_walk_to(bus: Bus, start: datetime) -> bool:
@@ -341,7 +579,7 @@ async def _board(
     session: Session,
     now: datetime,
 ) -> str:
-    found, statuses = await _departures(place.stops, start, stations, now)
+    found, statuses, session.notices = await _departures(place.stops, start, stations, now)
     cancelled = [d for d in found if _cancelled(d, statuses) and d.departs >= start]
     found = [d for d in found if can_catch(d, statuses, start)]
     if not found:
@@ -349,6 +587,9 @@ async def _board(
     found = sorted(found, key=lambda d: leaves(d, statuses))[:SHOWN_ON_BOARD]
     session.shown_until = leaves(found[-1], statuses)
     session.buttons = ["later"]
+    await _add_notices(session, found, now)
+    to_station = _access(place, place.stops[0], stations)
+    session.trains = [(d, d.departs - to_station) for d in found]
     notes = _access_notes([(place, place.stops[0])], stations, language)
     station = stations.name(place.stops[0], language)
     cancelled = [d for d in cancelled if d.departs <= found[-1].departs]
@@ -358,15 +599,20 @@ async def _board(
 
 async def _departures(
     stops: tuple[str, ...], start: datetime, stations: Stations, now: datetime
-) -> tuple[list[Departure], Statuses]:
+) -> tuple[list[Departure], Statuses, list[Alert]]:
+    """What leaves from here, and the notices about what doesn't."""
     # Trains that are late may still be on their way, so look back a little too
-    late, later = await asyncio.gather(
-        otp.departures(stops, start - LOOK_BACK, 20), otp.departures(stops, start, 12)
+    late, later, current = await asyncio.gather(
+        otp.departures(stops, start - LOOK_BACK, 20),
+        otp.departures(stops, start, 12),
+        alerts.now(now),
     )
     later += metro.departures(stops, start)
     names = {stations.name(stop, "en") for stop in stops}
     found = [d for d in dict.fromkeys(late + later) if d.towards not in names]  # not ending here
-    return found, await railradar.statuses(found, now)
+    closed = {a: None for a in current or [] if any(a.shuts(d, stations) for d in found)}
+    found = [d for d in found if not any(a.shuts(d, stations) for a in closed)]
+    return found, await railradar.statuses(found, now), list(closed)
 
 
 def _spot(name: str, stations: Stations) -> Spot | None:
@@ -469,14 +715,16 @@ async def _nearby(
             stations.name(stop, language), km, takes, km <= WALKABLE_KM, [], kind, stop=stop
         )
         try:
-            found, status = await _departures(tuple(stops), now + takes, stations, now)
+            found, status, closed = await _departures(tuple(stops), now + takes, stations, now)
         except otp.PlannerDown:
             near.down = True
             return near
         statuses.update(status)
+        session.notices += closed
         found = [d for d in found if can_catch(d, status, now + takes)]
         found.sort(key=lambda d: leaves(d, status))
         near.found = _varied(found, lambda d: (d.line, d.towards), SHOWN_NEARBY)
+        await _add_notices(session, near.found, now)
         return near
 
     async def bus_stops() -> list[render.Nearby]:
@@ -606,20 +854,25 @@ async def _trip(
     """`asked_for` is when they set out, and `start` when they can be at the station."""
     language = query.language
     by_rail, session.by_rail = session.by_rail, False
+    by_auto, session.by_auto = session.by_auto, False
     landmark = bool(origin.spot or destination.spot)
     if arrive_by:
         start -= _access(destination, destination.stops[0], stations)
 
     async def search(**through) -> list[Journey]:
         ends = origin.stops, destination.stops
-        searches = [otp.journeys(*ends, start, mode, arrive_by, **through)]
+        known = {"stations": stations, "now": now}
+        searches = [alerts.journeys(*ends, start, mode, arrive_by, **known, **through)]
+        through = {**through, "count": 12}
         if not arrive_by and mode != "metro":
             # Trains that are late may still be on their way, so look back a little too
-            searches.append(otp.journeys(*ends, start - LOOK_BACK, mode, count=12, **through))
-        trips = _without_repeats(
-            [j for result in await asyncio.gather(*searches) for j in result], start, arrive_by
-        )
-        return [j for j in trips if in_time(j)] if landmark else trips
+            searches.append(alerts.journeys(*ends, start - LOOK_BACK, mode, **known, **through))
+        results = await asyncio.gather(*searches)
+        session.notices += [alert for _, closed in results for alert in closed]
+        trips = _without_repeats([j for some, _ in results for j in some], start, arrive_by)
+        if landmark:
+            return [j for j in trips if in_time(j)]
+        return [j for j in trips if not _starts_elsewhere(j, origin)] or trips
 
     def onward(journey: Journey) -> timedelta:
         return _access(destination, journey.destination, stations)
@@ -638,11 +891,25 @@ async def _trip(
         ready -= _access(origin, origin.stops[0], stations)
         return journey.rides[0].departs >= ready - LOOK_BACK
 
-    found, *through = await asyncio.gather(search(), *([search(via=via.stops)] if via else []))
-    through = through[0] if through else []
+    async def by_bus_too() -> Mixed | None:
+        if not landmark or by_auto or via:
+            return None
+        return await _bus_and_train(asked_for, arrive_by, query, stations, now)
+
+    async def search_via() -> list[Journey]:
+        if not via:
+            return []
+        fixed = tuple(stop for stop in via.stops if not metro.has_gaps(stop))
+        return await search(via=fixed or via.stops, get_off=not fixed, count=VIA_COUNT)
+
+    found, through, trip = await asyncio.gather(search(), search_via(), by_bus_too())
     statuses = await railradar.statuses(
         list(dict.fromkeys(j.rides[0] for j in [*found, *through])), now
     )
+    through = [_with_later_change(j, through, statuses) for j in through]
+    if via:
+        found = _without_repeats([*found, *through], start, arrive_by)
+    found = [_with_later_change(j, found, statuses) for j in found]
     direct_only = query.intent == "next_arrival" and not via
     earliest = start
     if arrive_by:
@@ -667,17 +934,37 @@ async def _trip(
         ]
     buses_found = await _by_bus(names, stations, asked_for, now, arrive_by)
     session.buttons = ["bus"] if buses_found else []
-    if landmark and buses_found and query.mode == "any" and not (by_rail or via):
+    direct = query.mode == "any" and not (by_rail or by_auto or via)
+    if landmark and buses_found and direct:
         # A bus that goes to the place itself can beat a train to the nearest station
         there = None
         if chosen and not arrive_by:
             there = arrives(chosen[0], statuses) + _access(
                 destination, chosen[0].destination, stations
             )
-        if not chosen or (there and quickest_bus(buses_found, asked_for, there)):
-            return await _buses(asked_for, arrive_by, query, stations, session, now)
+        beats_train = there and quickest_bus(buses_found, asked_for, there)
+        beats_both = trip and _as_good(buses_found, trip, asked_for, arrive_by)
+        if beats_train or beats_both or not (chosen or trip):
+            return await _buses(
+                asked_for, arrive_by, query, stations, session, now, direct_only=True
+            )
+    if trip:
+        auto, worse = None, timedelta(0)
+        if chosen:
+            train = chosen[0]
+            if arrive_by:
+                auto = train.rides[0].departs - _access(origin, train.origin, stations)
+                worse = auto - trip.starts
+            else:
+                auto = arrives(train, statuses) + onward(train)
+                worse = trip.ends - auto
+        if worse < MUCH_LATER:
+            reply = await _show_mixed(trip, auto, arrive_by, query, stations, session, now)
+            session.buttons += ["bus"] if buses_found else []
+            return reply
     if not chosen:
         return say("no_route", language)
+    await _add_notices(session, [ride for j in chosen for ride in j.rides], now)
     ends = [(origin, chosen[0].origin), (destination, chosen[0].destination)]
     notes = _access_notes(ends, stations, language)
 
@@ -685,6 +972,8 @@ async def _trip(
     note, via_name, seen = "", None, [chosen]
     if via:
         name = stations.name(via.stops[0], language)
+        # If the trains that way are late, one that misses its change is no way to go
+        through = [j for j in through if not render.misses_change(j, statuses)]
         asked = choose(through, statuses, earliest, False, arrive_by, onward)
         if not asked:
             note = say("no_via", language, x=name)
@@ -696,6 +985,13 @@ async def _trip(
             chosen, via_name = sides[0] + sides[1], name
             seen = sides
     session.buttons = ["later", "back", *session.buttons]
+    # Those we show first, then the rest, because they may ask for one of them by its time
+    known = [j for j in found if j.rides[0] not in statuses or not statuses[j.rides[0]].gone]
+    session.trains = [
+        (j.rides[0], _set_off(j) - _access(origin, j.origin, stations))
+        for j in [*chosen, *known]
+        if not _cancelled(j.rides[0], statuses)
+    ]
     # "Later" goes on from the way whose last train is sooner, so neither way has a gap
     session.shown_until = min(max(leaves(j.rides[0], statuses) for j in side) for side in seen)
     # Either may be the one they take
@@ -724,6 +1020,40 @@ async def _trip(
     )
     reply += _way_back_note(session, now, language)
     return "\n\n".join([*notes, *([note] if note else []), reply])
+
+
+def _starts_elsewhere(journey: Journey, origin: Place) -> bool:
+    """ "CSMT" is a train and a metro station. A walk from one to the other, to board there, is no
+    trip of its own: they may as well be there already."""
+    boards = station_id(journey.rides[0].stop)
+    return (
+        journey.walk_before >= render.SHORT_WALK
+        and boards != journey.origin
+        and boards in origin.stops
+    )
+
+
+def _with_later_change(journey: Journey, found: list[Journey], statuses: Statuses) -> Journey:
+    """If its first train is too late for the next one, the same trip with a later second train."""
+    if not render.misses_change(journey, statuses):
+        return journey
+    first, second = journey.rides[:2]
+    options = [
+        replace(
+            journey,
+            rides=(first, *other.rides[1:]),
+            ends=other.ends,
+            walks=other.walks,
+            walk_after=other.walk_after,
+        )
+        for other in found
+        if len(other.rides) > 1
+        and other.destination == journey.destination
+        and other.rides[0].destination == first.destination
+        and other.rides[1].origin == second.origin
+    ]
+    options = [j for j in options if not render.misses_change(j, statuses)]
+    return min(options, key=lambda j: j.ends, default=journey)
 
 
 def _station_names(journey: Journey, stations: Stations) -> list[str]:
@@ -763,6 +1093,12 @@ def leaves(train: Ride | Departure, statuses: Statuses) -> datetime:
 def arrives(journey: Journey, statuses: Statuses) -> datetime:
     late = delay(journey.rides[0], statuses) if len(journey.rides) == 1 else timedelta(0)
     return journey.ends + late
+
+
+def _set_off(journey: Journey) -> datetime:
+    """By the timetable, even if it is late now: a reminder must not come after it has left."""
+    walk = journey.walk_before if journey.walk_before >= render.SHORT_WALK else 0
+    return journey.rides[0].departs - timedelta(minutes=walk)
 
 
 def can_catch(train: Ride | Departure, statuses: Statuses, start: datetime) -> bool:

@@ -1,7 +1,7 @@
 """Ask OpenTripPlanner for departures and journeys. Every time we show comes from here."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -17,9 +17,10 @@ MODES["any"] = MODES["train"] + MODES["metro"]
 
 PLAN = """
 query ($from: PlanLabeledLocationInput!, $to: PlanLabeledLocationInput!,
-       $when: PlanDateTimeInput!, $modes: PlanModesInput!, $via: [PlanViaLocationInput!], $first: Int, $last: Int) {
+       $when: PlanDateTimeInput!, $modes: PlanModesInput!, $via: [PlanViaLocationInput!],
+       $pref: PlanPreferencesInput, $first: Int, $last: Int) {
   planConnection(origin: $from, destination: $to, dateTime: $when, modes: $modes, via: $via,
-                 first: $first, last: $last) {
+                 preferences: $pref, first: $first, last: $last) {
     edges { node {
       start end
       legs {
@@ -152,6 +153,20 @@ def _journey(node: dict, origin: str, destination: str) -> Journey:
     )
 
 
+def _stay_on(journey: Journey) -> Journey:
+    """Two rides on the same metro line, one straight after the other, are one ride."""
+    rides, walks = [], []
+    for ride, walk in zip(journey.rides, (0, *journey.walks), strict=True):
+        last = rides[-1] if rides else None
+        same = last and (last.line, last.towards) == (ride.line, ride.towards)
+        if same and last.destination == ride.origin and not walk and ride.mode != "RAIL":
+            rides[-1] = replace(last, destination=ride.destination, arrives=ride.arrives)
+        else:
+            rides.append(ride)
+            walks.append(walk)
+    return replace(journey, rides=tuple(rides), walks=tuple(walks[1:]))
+
+
 def _walking(journey: Journey) -> int:
     return journey.walk_before + journey.walk_after
 
@@ -164,15 +179,26 @@ async def journeys(
     arrive_by: bool = False,
     count: int = 5,
     via: tuple[str, ...] = (),
+    get_off: bool = False,
+    without: tuple[str, ...] = (),
 ) -> list[Journey]:
     """Journeys between any of these stops, best first: soonest to arrive, or last to leave.
 
-    With `via`, only those that stop at one of these on the way, on board or to change."""
+    With `via`, only those that stop at one of these on the way, on board or to change.
+    With `get_off`, they get off there. Staying on board makes the planner fail (2.10) at stations
+    whose metro has no fixed times, so there we ask this way and join the two rides again.
+    `without` are lines (route IDs) not to use."""
 
     def location(stop_id: str) -> dict:
         return {"location": {"stopLocation": {"stopLocationId": stop_id}}}
 
-    through = [{"passThrough": {"label": "via", "stopLocationIds": list(via)}}] if via else None
+    through = None
+    if via:
+        stops = {"label": "via", "stopLocationIds": list(via)}
+        through = [{"visit": stops} if get_off else {"passThrough": stops}]
+    avoid = (
+        {"transit": {"filters": [{"exclude": [{"routes": list(without)}]}]}} if without else None
+    )
     limit = {"last": count} if arrive_by else {"first": count}
     key = "latestArrival" if arrive_by else "earliestDeparture"
     pairs = [(a, b) for a in origins for b in destinations if a != b]
@@ -183,6 +209,7 @@ async def journeys(
                 **{"from": location(a), "to": location(b), "when": {key: when.isoformat()}},
                 modes={"transit": {"transit": [{"mode": m} for m in MODES[mode]]}},
                 via=through,
+                pref=avoid,
                 **limit,
             )
             for a, b in pairs
@@ -192,6 +219,8 @@ async def journeys(
     for (a, b), answer in zip(pairs, answers, strict=True):
         for edge in answer["planConnection"]["edges"]:
             journey = _journey(edge["node"], a, b)
+            if get_off:
+                journey = _stay_on(journey)
             same = found.get(journey.rides)
             # The same trains can be reached from both of Dadar's stations: keep the shorter walk
             if journey.rides and (not same or _walking(journey) < _walking(same)):

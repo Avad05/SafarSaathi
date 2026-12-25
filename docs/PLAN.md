@@ -216,7 +216,7 @@ Agree these first. They let three people work in parallel.
 {
   "heard": "what the user said, word for word (voice notes only)",
   "language": "en | hi | mr",
-  "intent": "next_arrival | plan_trip | nearest_stop | set_reminder | service_alert | help | out_of_scope",
+  "intent": "next_arrival | plan_trip | nearest_stop | set_reminder | my_reminders | service_alert | help | out_of_scope",
   "origin": "text as the user said it, or null",
   "destination": "text or null",
   "mode": "any | bus | metro | train",
@@ -322,7 +322,9 @@ Answer the questions that could sink the project before writing features.
 ### Sprint 1: conversation (4 – 17 Jan)
 
 - [x] Telegram bot: text, voice notes and pins
-- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages. Not yet: trips that mix bus and train
+- [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages
+- [x] Trips that mix bus and train or metro (built on 25 December, `app/transit/mixed.py`). For a place that is not a walk from a station, the bot finds the stations a direct bus reaches, asks OTP for the trains between them, and joins the two. It allows 5 minutes between the bus and the train, and offers an auto instead. A direct bus is preferred if it takes about as long. One bus at each end; trips with two buses in a row are not covered
+- [x] "Via Dadar" works. OTP 2.10 fails when asked to pass through a station of a metro line with no fixed times
 - [ ] A fluent speaker checks every Hindi and Marathi reply in `app/replies/render.py`
 - [ ] WhatsApp, by 31 January: webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
 - [ ] Gemini understanding with a few-shot prompt in 3 languages, including Hinglish and Romanised Marathi
@@ -338,7 +340,8 @@ Answer the questions that could sink the project before writing features.
 
 ### Sprint 2: stops and routing (18 – 31 Jan)
 
-- [ ] Nightly pipeline: download, validate, load, rebuild the graph, swap it in only if checks pass, warn on expiry
+- [x] Automatic updates, ahead of schedule (built on 25 December, `pipeline/update.py` and `app/updates.py`). The bot runs them by itself at night, or in the day if the last check was over 3 days ago. New data is built on the side and checked (nothing lost, trips on each of the next 7 days, our stations still there, buses found). The planner must then plan our test trips, or the old graph comes back. The team gets a daily message when a timetable has under 14 days left
+- [x] Build the planner's graph again at least every 21 days. **It holds only 60 days of trips from the day it is built**, so without this, trains and metro would stop about two months after the last build, even with a valid timetable
 - [ ] Aliases: feed translations for rail and metro, generated transliterations for 10,279 bus stops, hand-written nicknames for the 150 busiest places (CSMT/VT, Dadar, BKC)
 - [x] Direct buses with live times, by stop name or station, in 3 languages
 - [x] Replies that answer first: at most two options, kept apart, each as simple steps with its later times under it. "Fastest" is said only when trains, metro and direct buses were all compared
@@ -376,8 +379,12 @@ Answer the questions that could sink the project before writing features.
 - [x] Essential services nearby: hospitals, police and fire stations, pharmacies, toilets, ATMs and petrol pumps, by a button under the pin's reply or by asking ("nearest police station"). From OpenStreetMap, and always 112 first
 - [x] Each place, station and bus stop near a pin is a button that sends it on Telegram's own map, with a Directions button. Telegram can't draw a route in the chat; a page that opens inside Telegram could, once we have a server with HTTPS
 - [ ] Look for missing services: the map has no police station near Kalyan or in Kanjurmarg. Add them to OpenStreetMap, where they help everyone, then build the list again
-- [ ] Reminders, including encryption and deletion of the phone number
-- [ ] Metro service alerts
+- [x] Reminders, ahead of schedule (built on 25 December, `app/reminding.py` and `app/sessions/reminders.py`): in words ("remind me 10 minutes before the 6:15 Virar local from Dadar") or with the "Remind me" button. Checks for delays and cancellations just before sending. Who it is for and which train are encrypted, and deleted once it is sent or cancelled. One time only, within the next 24 hours
+- [ ] Reminders on WhatsApp, inside its 24-hour window. They wait in a small SQLite file for now, because PostgreSQL would take memory our laptops need. Move them when we deploy, or change the report
+- [ ] Repeating reminders ("every weekday at 8"), if there is time. WhatsApp needs an approved template for these
+- [x] Metro service alerts, ahead of schedule (built on 25 December, `app/transit/alerts.py`). "Is metro 3 running?" gets the operators' notices. A trip that needs a closed line or station is planned another way, and says why. Delays and changes are shown above the trip, and reminders check for them too
+- [ ] Check the alerts against the operators' posts on X during a real disruption. There was none in Mumbai's feed on 25 December, so they were only tested with made-up ones. The feed's status page gave 18 December as the last time it fetched Mumbai's posts, so it may miss some. That is why the bot never says "running normally" because it has no notices
+- [ ] Alerts for local trains and buses: we found no feed. Live delays and cancellations come from RailRadar, trip by trip
 - [ ] Privacy notice, "delete my data" command, rate limit per user
 - [ ] Deploy to the demo server with HTTPS
 

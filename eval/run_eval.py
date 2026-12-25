@@ -32,7 +32,17 @@ from app.understanding import backups
 from app.understanding.gemini import TEXT_MODEL, Audio, Gemini
 from app.understanding.schema import Query
 
-FIELDS = ("language", "intent", "origin", "destination", "via", "mode", "service", "follow_up")
+FIELDS = (
+    "language",
+    "intent",
+    "origin",
+    "destination",
+    "via",
+    "mode",
+    "service",
+    "minutes_before",
+    "follow_up",
+)
 
 
 class RateLimitCounter(logging.Handler):
@@ -100,7 +110,13 @@ async def ask(gemini: Gemini, question: dict, wait: float, vocabulary: list[str]
     except Exception as error:  # noqa: BLE001, one failed call must not lose the rest
         return {"question": question, "error": f"{type(error).__name__}: {error}"[:300]}
     seconds = time.monotonic() - started
-    expected = {"follow_up": False, "via": [None], "service": None, **question}
+    expected = {
+        "follow_up": False,
+        "via": [None],
+        "service": None,
+        "minutes_before": None,
+        **question,
+    }
     checked = [
         f for f in FIELDS if "clip" not in question or f not in ("origin", "destination", "via")
     ]

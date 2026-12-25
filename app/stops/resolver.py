@@ -16,9 +16,16 @@ from app.stops.text import normalise
 
 FEEDS = {"rail": "train", "metro": "metro"}
 
+# One place with a train and a metro station, so every name must find both
+CSMT = [
+    "csmt", "cst", "vt", "mumbai csmt", "mumbai cst", "mumbai vt", "bombay vt", "victoria terminus",
+    "chhatrapati shivaji maharaj terminus", "chhatrapati shivaji terminus", "shivaji terminus",
+    "सीएसएमटी", "सीएसटी", "वीटी", "व्हीटी", "मुंबई सीएसएमटी", "मुंबई सीएसटी", "छत्रपती शिवाजी महाराज टर्मिनस",
+    "छत्रपति शिवाजी महाराज टर्मिनस", "छत्रपती शिवाजी टर्मिनस", "छत्रपति शिवाजी टर्मिनस",
+]  # fmt: skip
 # Names people use that the feeds don't have
 NICKNAMES = {
-    "rail:CSMT": ["csmt", "cst", "vt", "mumbai cst", "victoria terminus", "सीएसटी", "सीएसएमटी"],
+    "rail:CSMT": CSMT,
     "rail:MMCT": ["bombay central", "मुंबई सेंट्रल"],
     "rail:PBHD": ["elphinstone road", "elphinstone"],
     "rail:GTBN": ["gtb nagar", "gtb"],
@@ -33,7 +40,7 @@ NICKNAMES = {
     "rail:BEPR": ["belapur", "बेलापूर", "बेलापुर"],
     "rail:SWDV": ["seawoods"],
     "rail:MSD": ["masjid bunder", "masjid bandar", "मस्जिद बंदर", "मशीद बंदर"],
-    "metro:csmt": ["cst", "vt", "सीएसटी", "सीएसएमटी"],
+    "metro:csmt": CSMT,
     "metro:csmia_t1": ["t1", "terminal 1", "airport t1", "domestic airport", "airport"],
     "metro:csmia_t2": ["t2", "terminal 2", "airport t2", "international airport", "airport"],
 }
@@ -94,7 +101,8 @@ class Stations:
         for stop in stops:
             self.names[f"{feed}:{stop['stop_id']}"] = {"en": stop["stop_name"]}
         for t in translations:
-            self.names[f"{feed}:{t['record_id']}"][t["language"]] = t["translation"]
+            name = t["translation"].replace("अन्धेरी", "अंधेरी")  # as the trains spell it
+            self.names[f"{feed}:{t['record_id']}"][t["language"]] = name
         for stop in stops:
             stop_id = f"{feed}:{stop['stop_id']}"
             self._by_english.setdefault(stop["stop_name"], self.names[stop_id])

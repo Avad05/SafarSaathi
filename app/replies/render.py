@@ -1,18 +1,65 @@
 """Fixed replies in three languages, filled in by code. No LLM writes any of this."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from urllib.parse import quote_plus
 
 from app.replies.markup import bold, italic, link
+from app.sessions.reminders import Leaving, Reminder
 from app.stops.resolver import Stations
 from app.stops.services import Service
+from app.transit.alerts import Alert
 from app.transit.buses import Bus
+from app.transit.mixed import Mixed
 from app.transit.otp import Departure, Journey, Ride
 from app.transit.railradar import Status
 
 TEXT = {
     "en": {
+        "hour": "1 h {n} min",
+        "al_line": "not running",
+        "al_closed": "{x} closed",
+        "al_delays": "delays",
+        "al_changed": "service changes",
+        "al_notice": "notice",
+        "al_normal": "running normally again",
+        "al_from": "from {t}",
+        "al_post": "Their post",
+        "al_via": "via {x}",
+        "metro_all": "Metro",
+        "no_alerts": "No closures or delays announced for {x} that I know of.",
+        "no_alerts_all": "No metro closures or delays announced that I know of.",
+        "no_notices_short": "No closures or delays announced on the metro that I know of.",
+        "alerts_down": "I can't check metro notices right now.",
+        "no_source": "I don't get notices for {x}.",
+        "their_posts": "I may not get every notice. The operators' own posts: {x}",
+        "ask_trip": 'For local trains and buses I get no notices. Ask me about your trip, such as "Kurla to Vashi", and I\'ll check for live delays.',
+        "old_reminder": "That reminder was already sent or cancelled.",
+        "btn_remind": "⏰ Remind me",
+        "btn_cancel": "❌ Cancel reminder",
+        "remind_set": "Reminder set for {t}",
+        "remind_before": "I'll message you {n} min before it leaves.",
+        "remind_door": "I'll message you {n} min before you need to set off, at {t}.",
+        "remind_now_set": "I'll message you when it leaves.",
+        "leaves_in": "Leaves in {n} min",
+        "set_off_in": "Set off in {n} min",
+        "leaves_now": "Leaves now",
+        "missed": "Sorry, this reminder is late. It has probably left.",
+        "train_cancelled": "Cancelled. Ask me for the next one.",
+        "leaves_live": "live: leaves {t}",
+        "no_reminders": "You have no reminders.",
+        "your_reminders": "Your reminders",
+        "reminder_off": "Reminder cancelled.",
+        "too_soon": "The {t} is too soon for that reminder: you need to set off in {n} min.",
+        "too_many": 'You already have {n} reminders. Cancel one first: say "my reminders".',
+        "nearest_time": "I found none at {asked}. The nearest is the {t}.",
+        "none_then": "I found none around {asked}. The nearest is the {t}, so I didn't set a reminder.",
+        "metro_often": "The metro runs every {n} min, so you don't need a reminder for the next one. For later, tell me the time.",
+        "btn_auto": "🛺 With an auto",
+        "with_auto": "With an auto instead of the bus, you reach at about {t}.",
+        "with_auto_leave": "With an auto instead of the bus, you can leave at {t}.",
+        "mixed_note": "Bus times are estimates, and buses not marked live may not come. Be a few minutes early.",
+        "no_direct_short": "No direct bus, so this uses a train or metro too.",
         "near_live": "Times with nothing beside them are as per timetable.",
         "on_time_short": "on time",
         "early_short": "{n} min early",
@@ -119,23 +166,67 @@ TEXT = {
         "help": 'Ask me about trains, the metro or buses, such as "next train from Dadar to Thane".',
     },
     "hi": {
-        "near_live": "जिनके आगे कुछ नहीं लिखा, वे समय टाइमटेबल के अनुसार हैं।",
+        "hour": "1 घंटा {n} मिनट",
+        "al_line": "सेवा बंद",
+        "al_closed": "{x} बंद",
+        "al_delays": "गाड़ियाँ देरी से",
+        "al_changed": "सेवा में बदलाव",
+        "al_notice": "सूचना",
+        "al_normal": "सेवा फिर से सामान्य",
+        "al_from": "{t} से",
+        "al_post": "उनकी पोस्ट",
+        "al_via": "{x} के ज़रिए",
+        "metro_all": "मेट्रो",
+        "no_alerts": "मुझे {x} के बंद होने या देरी से चलने की कोई सूचना नहीं मिली है।",
+        "no_alerts_all": "मुझे मेट्रो के बंद होने या देरी से चलने की कोई सूचना नहीं मिली है।",
+        "no_notices_short": "मुझे मेट्रो के बंद होने या देरी से चलने की कोई सूचना नहीं मिली है।",
+        "alerts_down": "मैं अभी मेट्रो की सूचनाएँ नहीं देख पा रहा हूँ।",
+        "no_source": "मुझे {x} की सूचनाएँ नहीं मिलतीं।",
+        "their_posts": "हो सकता है कि हर सूचना मुझ तक न पहुँचे। मेट्रो की अपनी पोस्ट यहाँ देखें: {x}",
+        "ask_trip": "लोकल ट्रेनों और बसों की सूचनाएँ मुझे नहीं मिलतीं। अपने सफ़र के बारे में पूछें, जैसे “कुर्ला से वाशी”, तो मैं लाइव देरी देखकर बताऊँगा।",
+        "old_reminder": "यह रिमाइंडर पहले ही भेजा जा चुका है या हटा दिया गया है।",
+        "btn_remind": "⏰ मुझे याद दिलाएँ",
+        "btn_cancel": "❌ रिमाइंडर हटाएँ",
+        "remind_set": "{t} बजे का रिमाइंडर लगा दिया है",
+        "remind_before": "गाड़ी छूटने से {n} मिनट पहले मैं आपको मैसेज भेजूँगा।",
+        "remind_door": "आपको {t} बजे निकलना होगा। उससे {n} मिनट पहले मैं आपको मैसेज भेजूँगा।",
+        "remind_now_set": "गाड़ी छूटने के समय मैं आपको मैसेज भेजूँगा।",
+        "leaves_in": "{n} मिनट में छूटेगी",
+        "set_off_in": "{n} मिनट में निकलें",
+        "leaves_now": "अभी छूट रही है",
+        "missed": "माफ़ कीजिए, यह रिमाइंडर देर से आया। गाड़ी शायद छूट चुकी है।",
+        "train_cancelled": "यह गाड़ी रद्द है। अगली गाड़ी के बारे में मुझसे पूछें।",
+        "leaves_live": "लाइव: {t} बजे छूटेगी",
+        "no_reminders": "आपका कोई रिमाइंडर नहीं है।",
+        "your_reminders": "आपके रिमाइंडर",
+        "reminder_off": "रिमाइंडर हटा दिया गया है।",
+        "too_soon": "{t} बजे की गाड़ी के लिए अब इतना समय नहीं बचा है: आपको {n} मिनट में निकलना होगा।",
+        "too_many": "आपके {n} रिमाइंडर पहले से लगे हैं। पहले उनमें से एक हटाएँ: “मेरे रिमाइंडर” लिखें।",
+        "nearest_time": "{asked} बजे की कोई गाड़ी नहीं मिली। सबसे नज़दीकी गाड़ी {t} बजे की है।",
+        "none_then": "{asked} बजे के आसपास कोई गाड़ी नहीं मिली। सबसे नज़दीकी गाड़ी {t} बजे की है, इसलिए मैंने रिमाइंडर नहीं लगाया।",
+        "metro_often": "मेट्रो हर {n} मिनट में आती है, इसलिए अगली मेट्रो के लिए रिमाइंडर की ज़रूरत नहीं है। बाद की मेट्रो के लिए समय बताएँ।",
+        "btn_auto": "🛺 ऑटो से",
+        "with_auto": "बस की जगह ऑटो लेंगे, तो लगभग {t} बजे पहुँचेंगे।",
+        "with_auto_leave": "बस की जगह ऑटो लेंगे, तो {t} बजे निकल सकते हैं।",
+        "mixed_note": "बसों के समय अनुमानित हैं। जिन बसों पर “लाइव” नहीं लिखा है, हो सकता है कि वे न आएँ। स्टॉप पर कुछ मिनट पहले पहुँचें।",
+        "no_direct_short": "कोई सीधी बस नहीं है, इसलिए इस सफ़र में ट्रेन या मेट्रो भी है।",
+        "near_live": "जिन समयों के साथ कुछ नहीं लिखा है, वे टाइमटेबल के अनुसार हैं।",
         "on_time_short": "समय पर",
-        "early_short": "{n} मिनट पहले",
+        "early_short": "समय से {n} मिनट पहले",
         "live_short": "लाइव",
-        "tap_place": "नक्शे पर देखने के लिए जगह दबाएँ।",
+        "tap_place": "नक्शे पर देखने के लिए किसी जगह पर टैप करें।",
         "directions": "रास्ता देखें",
         "kind_train": "रेलवे स्टेशन",
         "kind_metro": "मेट्रो स्टेशन",
         "kind_bus": "बस स्टॉप",
         "on_foot": "पैदल {t}",
         "btn_services": "🏥 अस्पताल, पुलिस",
-        "late_short": "{n} मिनट देरी",
-        "emergency": "आपातकाल: 112 पर कॉल करें। एम्बुलेंस: 108",
+        "late_short": "{n} मिनट की देरी",
+        "emergency": "आपातकाल में 112 पर कॉल करें। एम्बुलेंस: 108",
         "has_ward": "इमरजेंसी वॉर्ड",
-        "from_map": "जानकारी OpenStreetMap से है, इसमें कुछ जगहें छूटी हो सकती हैं। दूरी अंदाज़े से है।",
+        "from_map": "यह जानकारी OpenStreetMap से है। हो सकता है कि इसमें कुछ जगहें न हों। दूरियाँ अनुमानित हैं।",
         "more_on_maps": "Google Maps पर और देखें",
-        "no_service": "हमारे नक्शे पर 5 किमी के अंदर कोई नहीं मिला।",
+        "no_service": "हमारे नक्शे पर 5 किमी के अंदर ऐसी कोई जगह नहीं मिली।",
         "hospital": "अस्पताल",
         "police": "पुलिस स्टेशन",
         "fire_station": "दमकल केंद्र",
@@ -145,87 +236,131 @@ TEXT = {
         "petrol": "पेट्रोल पंप",
         "all": "अस्पताल, पुलिस",
         "every": "हर {n} मिनट में",
-        "access_pin": "आपकी भेजी लोकेशन से {station} स्टेशन लगभग {far} दूर है। वहाँ के लिए लगभग {t} रखें।",
+        "access_pin": "आपकी भेजी हुई लोकेशन से {station} स्टेशन लगभग {far} दूर है। वहाँ पहुँचने के लिए लगभग {t} रखें।",
         "near_you": "आपके पास",
         "near": "{x} के पास",
         "by_auto": "{far}, ऑटो से लगभग {t}",
-        "no_more": "अगले कुछ घंटों में कुछ नहीं है।",
+        "no_more": "अगले कुछ घंटों में यहाँ से कोई गाड़ी नहीं है।",
         "where_to": "आपको कहाँ जाना है? जगह का नाम भेजें, जैसे “दादर”।",
-        "share": "अपनी लोकेशन भेजें, मैं बताऊँगा कि आस-पास क्या है: 📎 दबाएँ, फिर Location। या किसी जगह का नाम भेजें।",
-        "nothing_near": "वहाँ पास में मुझे कोई स्टेशन या बस स्टॉप नहीं मिला। मैं मुंबई, ठाणे, नवी मुंबई और लोकल ट्रेन की लाइनों की जानकारी देता हूँ।",
-        "access": "{x} से {station} स्टेशन लगभग {far} दूर है। वहाँ के लिए लगभग {t} रखें।",
-        "too_near": "{a} और {b} पास-पास हैं, इसलिए ट्रेन की ज़रूरत नहीं। पैदल, बस या ऑटो से जाएँ।",
+        "share": "अपनी लोकेशन भेजें, तो मैं बताऊँगा कि आस-पास क्या है: 📎 दबाएँ, फिर Location चुनें। या किसी जगह का नाम भेजें।",
+        "nothing_near": "मुझे वहाँ आस-पास कोई स्टेशन या बस स्टॉप नहीं मिला। मैं मुंबई, ठाणे, नवी मुंबई और लोकल ट्रेन की लाइनों की जानकारी देता हूँ।",
+        "access": "{x} से {station} स्टेशन लगभग {far} दूर है। वहाँ पहुँचने के लिए लगभग {t} रखें।",
+        "too_near": "{a} और {b} पास-पास हैं, इसलिए ट्रेन लेने की ज़रूरत नहीं है। पैदल जाएँ, या बस या ऑटो लें।",
         "metres": "{n} मीटर",
         "km": "{n} किमी",
         "via": "{x} होकर",
         "via_later": "{x} होकर जाने पर {t} देर से पहुँचेंगे।",
         "via_same": "दोनों रास्तों से एक ही समय पर पहुँचेंगे।",
         "via_leave": "{x} होकर जाने के लिए {t} पहले निकलना होगा।",
-        "via_best": "सबसे तेज़ रास्ता {x} होकर ही जाता है।",
-        "no_via": "उस समय के आसपास {x} होकर कोई रास्ता नहीं मिला। उसके बिना सबसे अच्छा रास्ता यह है।",
+        "via_best": "सबसे तेज़ रास्ता भी {x} होकर ही जाता है।",
+        "no_via": "उस समय के आसपास {x} होकर जाने वाला कोई रास्ता नहीं मिला। इसके बिना सबसे अच्छा रास्ता यह है।",
         "via_bus": "मैं सिर्फ़ सीधी बसें देख सकता हूँ, {x} होकर जाने वाली नहीं।",
-        "unknown_via": "रास्ते के लिए “{name}” नाम का कोई स्टेशन नहीं मिला। फिर से लिखें, जैसे “ठाणे होकर”।",
+        "unknown_via": "“{name}” नाम का कोई स्टेशन नहीं मिला। जहाँ से होकर जाना है, उसका नाम फिर से लिखें, जैसे “ठाणे होकर”।",
         "option": "विकल्प {n}",
-        "leave": "{a} बजे निकलें, {b} बजे पहुँचें",
-        "get_off": "{x} पर उतरें, {t}",
-        "walk": "पैदल {n} मिनट: {x}",
-        "later": "इसी रास्ते से, बाद में",
-        "earlier": "इसी रास्ते से, पहले",
-        "change": "1 बदलाव",
-        "changes": "{n} बदलाव",
-        "line_towards": "{line}, दिशा: {x}",
-        "fastest": "सबसे तेज़: {x}",
-        "first": "सबसे पहले पहुँचेगी: {x}",
+        "leave": "{a} बजे निकलें, {b} बजे पहुँचेंगे",
+        "get_off": "{x} पर {t} बजे उतरें",
+        "walk": "{n} मिनट पैदल चलें, {x} तक",
+        "later": "इसी रास्ते की अगली गाड़ियाँ",
+        "earlier": "इसी रास्ते की, इससे पहले की गाड़ियाँ",
+        "change": "1 बार गाड़ी बदलें",
+        "changes": "{n} बार गाड़ी बदलें",
+        "line_towards": "{line}, {x} की ओर",
+        "fastest": "सबसे कम समय: {x}",
+        "first": "इससे सबसे पहले पहुँचेंगे: {x}",
         "minutes": "{n} मिनट",
-        "hours": "{h} घं. {n} मिनट",
-        "direct": "सीधी",
-        "bus_faster": "बस {r} से शायद जल्दी पहुँचें",
+        "hours": "{h} घंटे {n} मिनट",
+        "direct": "गाड़ी बदले बिना",
+        "bus_faster": "बस {r} से शायद जल्दी पहुँचेंगे",
         "around": "लगभग {t}",
-        "bus_unsure": "यह समय सिर्फ़ टाइमटेबल का है, इसलिए हो सकता है बस न आए।",
+        "bus_unsure": "यह समय सिर्फ़ टाइमटेबल से है, इसलिए हो सकता है कि बस न आए।",
         "btn_later": "बाद की गाड़ियाँ",
-        "btn_back": "वापसी",
+        "btn_back": "वापसी का सफ़र",
         "btn_bus": "बस से",
         "btn_train": "ट्रेन या मेट्रो से",
         "old_button": "यह पुराने सवाल का बटन है। कृपया फिर से पूछें।",
         "board": "{a} से अगली गाड़ियाँ",
         "today": "आज",
         "tomorrow": "कल",
-        "faster": "जल्दी पहुँचने के लिए, गाड़ी बदलकर:",
-        "towards": "दिशा: {x}",
-        "timetable": "समय टाइमटेबल के अनुसार है, लाइव नहीं।",
-        "with_live": "लाइव देरी RailRadar का अनुमान है। बाकी समय टाइमटेबल के अनुसार है।",
-        "late": "{n} मिनट देरी, {t} बजे छूटेगी",
-        "early": "{n} मिनट पहले, {t} बजे छूटेगी",
+        "faster": "गाड़ी बदलकर जल्दी पहुँचें:",
+        "towards": "{x} की ओर",
+        "timetable": "ये समय टाइमटेबल के अनुसार हैं, लाइव नहीं।",
+        "with_live": "देरी की लाइव जानकारी RailRadar का अनुमान है। बाकी समय टाइमटेबल के अनुसार हैं।",
+        "late": "{n} मिनट की देरी, {t} बजे छूटेगी",
+        "early": "समय से {n} मिनट पहले, {t} बजे छूटेगी",
         "on_time": "समय पर",
         "platform": "प्लेटफ़ॉर्म {p}",
         "cancelled": "रद्द: {trains}",
-        "miss": "यह ट्रेन देरी से है, इसलिए अगली ट्रेन छूट सकती है।",
-        "way_back": "ये गाड़ियाँ आपके पहुँचने ({t}) के बाद की हैं। किसी और समय के लिए समय बताएँ।",
+        "miss": "यह ट्रेन देरी से चल रही है, इसलिए अगली ट्रेन छूट सकती है।",
+        "way_back": "ये गाड़ियाँ आपके {t} बजे पहुँचने के बाद की हैं। किसी और समय की गाड़ियों के लिए समय बताएँ।",
         "heard": "आपने कहा: {text}",
-        "ask_origin": "आप कहाँ से जा रहे हैं? स्टेशन या जगह का नाम भेजें, या 📎 से अपनी लोकेशन भेजें।",
+        "ask_origin": "आप कहाँ से निकलेंगे? स्टेशन या जगह का नाम भेजें, या 📎 दबाकर अपनी लोकेशन भेजें।",
         "ask_destination": "आपको कहाँ जाना है? स्टेशन का नाम भेजें, जैसे “ठाणे”।",
         "unknown": "मुझे “{name}” नाम का कोई ट्रेन या मेट्रो स्टेशन नहीं मिला। कृपया नाम फिर से भेजें।",
-        "same": "दोनों जगह एक ही हैं। आपको कहाँ जाना है?",
-        "no_bus": "अभी बस का समय नहीं देख पा रहा हूँ। ट्रेन या मेट्रो के बारे में पूछें।",
-        "no_buses": "अगले 3 घंटों में वहाँ से कोई बस नहीं मिली।",
-        "no_direct_bus": "अगले 3 घंटों में इस सफ़र के लिए कोई सीधी बस नहीं मिली। ट्रेन या मेट्रो से पूछकर देखें।",
+        "same": "दोनों जगहें एक ही हैं। आपको कहाँ जाना है?",
+        "no_bus": "मैं अभी बसों के समय नहीं देख पा रहा हूँ। ट्रेन या मेट्रो के बारे में पूछें।",
+        "no_buses": "अगले 3 घंटों में वहाँ से चलने वाली कोई बस नहीं मिली।",
+        "no_direct_bus": "अगले 3 घंटों में इस सफ़र के लिए कोई सीधी बस नहीं मिली। ट्रेन या मेट्रो के बारे में पूछकर देखें।",
         "unknown_stop": "मुझे “{name}” नाम का कोई बस स्टॉप नहीं मिला। कृपया नाम फिर से भेजें।",
-        "bus_board": "{a} से बसें",
+        "bus_board": "{a} से चलने वाली बसें",
         "bus": "बस {r}",
         "ride": "लगभग {n} मिनट",
         "live_time": "{t} (लाइव)",
-        "bus_live": "लाइव समय अनुमान है। बाकी समय टाइमटेबल के अनुसार है, इसलिए कुछ मिनट पहले पहुँचें।",
-        "bus_timetable": "समय टाइमटेबल के अनुसार है, लाइव नहीं। कुछ मिनट पहले पहुँचें।",
+        "bus_live": "लाइव समय अनुमानित हैं। बाकी समय टाइमटेबल के अनुसार हैं, इसलिए कुछ मिनट पहले पहुँचें।",
+        "bus_timetable": "ये समय टाइमटेबल के अनुसार हैं, लाइव नहीं। कुछ मिनट पहले पहुँचें।",
         "no_route": "उस समय के आसपास इस सफ़र के लिए कोई ट्रेन या मेट्रो नहीं मिली।",
-        "down": "अभी समय नहीं देख पा रहा हूँ। कृपया कुछ मिनट बाद फिर कोशिश करें।",
-        "not_yet": "यह मैं अभी नहीं कर सकता। मैं ट्रेन, मेट्रो और बस का समय बता सकता हूँ।",
-        "off_topic": "मैं सिर्फ़ मुंबई के सार्वजनिक परिवहन में मदद कर सकता हूँ।",
+        "down": "मैं अभी समय नहीं देख पा रहा हूँ। कृपया कुछ मिनट बाद फिर से कोशिश करें।",
+        "not_yet": "मैं अभी यह नहीं कर सकता। मैं ट्रेन, मेट्रो और बस के समय बता सकता हूँ।",
+        "off_topic": "मैं सिर्फ़ मुंबई के सार्वजनिक परिवहन के बारे में मदद कर सकता हूँ।",
         "help": "ट्रेन, मेट्रो या बस के बारे में पूछें, जैसे “दादर से ठाणे की अगली ट्रेन”।",
     },
     "mr": {
-        "near_live": "ज्यांच्यापुढे काही लिहिलेले नाही, त्या वेळा वेळापत्रकानुसार आहेत.",
+        "hour": "1 तास {n} मिनिटे",
+        "al_line": "सेवा बंद",
+        "al_closed": "{x} बंद",
+        "al_delays": "गाड्या उशिराने",
+        "al_changed": "सेवेत बदल",
+        "al_notice": "सूचना",
+        "al_normal": "सेवा पुन्हा सुरळीत",
+        "al_from": "{t} पासून",
+        "al_post": "त्यांची पोस्ट",
+        "al_via": "{x} मार्फत",
+        "metro_all": "मेट्रो",
+        "no_alerts": "मला {x} बंद असल्याची किंवा उशिराने धावत असल्याची सूचना मिळालेली नाही.",
+        "no_alerts_all": "मला मेट्रो बंद असल्याची किंवा उशिराने धावत असल्याची सूचना मिळालेली नाही.",
+        "no_notices_short": "मला मेट्रो बंद असल्याची किंवा उशिराने धावत असल्याची सूचना मिळालेली नाही.",
+        "alerts_down": "मला आत्ता मेट्रोच्या सूचना पाहता येत नाहीत.",
+        "no_source": "मला {x} च्या सूचना मिळत नाहीत.",
+        "their_posts": "प्रत्येक सूचना माझ्यापर्यंत पोहोचेलच असे नाही. मेट्रोच्या स्वतःच्या पोस्ट इथे पहा: {x}",
+        "ask_trip": "लोकल ट्रेन आणि बसच्या सूचना मला मिळत नाहीत. तुमच्या प्रवासाबद्दल विचारा, उदा. “कुर्ला ते वाशी”, म्हणजे मी लाइव्ह उशीर पाहून सांगेन.",
+        "old_reminder": "ही आठवण आधीच पाठवली आहे किंवा रद्द केली आहे.",
+        "btn_remind": "⏰ मला आठवण करून द्या",
+        "btn_cancel": "❌ आठवण रद्द करा",
+        "remind_set": "{t} वाजताची आठवण लावली आहे",
+        "remind_before": "गाडी सुटण्याच्या {n} मिनिटे आधी मी तुम्हाला मेसेज पाठवेन.",
+        "remind_door": "तुम्हाला {t} वाजता निघावे लागेल. त्याच्या {n} मिनिटे आधी मी तुम्हाला मेसेज पाठवेन.",
+        "remind_now_set": "गाडी सुटण्याच्या वेळी मी तुम्हाला मेसेज पाठवेन.",
+        "leaves_in": "{n} मिनिटांत सुटेल",
+        "set_off_in": "{n} मिनिटांत निघा",
+        "leaves_now": "आता सुटत आहे",
+        "missed": "माफ करा, ही आठवण उशिरा आली. गाडी बहुधा सुटली आहे.",
+        "train_cancelled": "ही गाडी रद्द आहे. पुढच्या गाडीबद्दल मला विचारा.",
+        "leaves_live": "लाइव्ह: {t} वाजता सुटेल",
+        "no_reminders": "तुमची कोणतीही आठवण लावलेली नाही.",
+        "your_reminders": "तुमच्या आठवणी",
+        "reminder_off": "आठवण रद्द केली आहे.",
+        "too_soon": "{t} च्या गाडीसाठी आता तेवढा वेळ उरलेला नाही: तुम्हाला {n} मिनिटांत निघावे लागेल.",
+        "too_many": "तुम्ही आधीच {n} आठवणी लावल्या आहेत. आधी त्यातील एक रद्द करा: “माझ्या आठवणी” लिहा.",
+        "nearest_time": "{asked} वाजताची गाडी सापडली नाही. सर्वात जवळची गाडी {t} वाजता आहे.",
+        "none_then": "{asked} च्या आसपास गाडी सापडली नाही. सर्वात जवळची गाडी {t} वाजता आहे, म्हणून मी आठवण लावली नाही.",
+        "metro_often": "मेट्रो दर {n} मिनिटांनी येते, त्यामुळे पुढच्या मेट्रोसाठी आठवणीची गरज नाही. नंतरच्या मेट्रोसाठी वेळ सांगा.",
+        "btn_auto": "🛺 रिक्षाने",
+        "with_auto": "बसऐवजी रिक्षा घेतल्यास अंदाजे {t} वाजता पोहोचाल.",
+        "with_auto_leave": "बसऐवजी रिक्षा घेतल्यास {t} वाजता निघू शकता.",
+        "mixed_note": "बसच्या वेळा अंदाजे आहेत. ज्या बसवर “लाइव्ह” लिहिलेले नाही, ती कदाचित येणार नाही. स्टॉपवर काही मिनिटे आधी पोहोचा.",
+        "no_direct_short": "थेट बस नाही, त्यामुळे या प्रवासात ट्रेन किंवा मेट्रोही आहे.",
+        "near_live": "ज्या वेळांसोबत काही लिहिलेले नाही, त्या वेळापत्रकानुसार आहेत.",
         "on_time_short": "वेळेवर",
-        "early_short": "{n} मिनिटे लवकर",
+        "early_short": "वेळेच्या {n} मिनिटे आधी",
         "live_short": "लाइव्ह",
         "tap_place": "नकाशावर पाहण्यासाठी ठिकाणावर दाबा.",
         "directions": "मार्ग पहा",
@@ -235,11 +370,11 @@ TEXT = {
         "on_foot": "चालत {t}",
         "btn_services": "🏥 रुग्णालय, पोलीस",
         "late_short": "{n} मिनिटे उशीर",
-        "emergency": "आपत्कालीन: 112 वर कॉल करा. रुग्णवाहिका: 108",
+        "emergency": "आपत्कालीन स्थितीत 112 वर कॉल करा. रुग्णवाहिका: 108",
         "has_ward": "आपत्कालीन विभाग",
-        "from_map": "माहिती OpenStreetMap वरून आहे, त्यात काही ठिकाणे नसू शकतात. अंतरे अंदाजे आहेत.",
+        "from_map": "ही माहिती OpenStreetMap वरून घेतली आहे. त्यात काही ठिकाणे नसू शकतात. अंतरे अंदाजे आहेत.",
         "more_on_maps": "Google Maps वर आणखी पहा",
-        "no_service": "आमच्या नकाशावर 5 किमीच्या आत काही सापडले नाही.",
+        "no_service": "आमच्या नकाशावर 5 किमीच्या आत असे ठिकाण सापडले नाही.",
         "hospital": "रुग्णालय",
         "police": "पोलीस स्टेशन",
         "fire_station": "अग्निशमन केंद्र",
@@ -249,40 +384,40 @@ TEXT = {
         "petrol": "पेट्रोल पंप",
         "all": "रुग्णालय, पोलीस",
         "every": "दर {n} मिनिटांनी",
-        "access_pin": "तुम्ही पाठवलेल्या लोकेशनपासून {station} स्थानक सुमारे {far} दूर आहे. त्यासाठी सुमारे {t} ठेवा.",
+        "access_pin": "तुम्ही पाठवलेल्या लोकेशनपासून {station} स्थानक सुमारे {far} दूर आहे. तिथे पोहोचण्यासाठी सुमारे {t} ठेवा.",
         "near_you": "तुमच्या जवळ",
         "near": "{x} जवळ",
         "by_auto": "{far}, रिक्षाने सुमारे {t}",
-        "no_more": "पुढील काही तासांत काही नाही.",
+        "no_more": "पुढच्या काही तासांत इथून गाडी नाही.",
         "where_to": "तुम्हाला कुठे जायचे आहे? ठिकाणाचे नाव पाठवा, उदा. “दादर”.",
-        "share": "तुमचे लोकेशन पाठवा, जवळ काय आहे ते मी सांगेन: 📎 दाबा, मग Location. किंवा ठिकाणाचे नाव पाठवा.",
+        "share": "तुमचे लोकेशन पाठवा, म्हणजे जवळ काय आहे ते मी सांगेन: 📎 दाबा, मग Location निवडा. किंवा ठिकाणाचे नाव पाठवा.",
         "nothing_near": "तिथे जवळ मला स्थानक किंवा बस स्टॉप सापडला नाही. मी मुंबई, ठाणे, नवी मुंबई आणि लोकल ट्रेनच्या मार्गांची माहिती देतो.",
-        "access": "{x} पासून {station} स्थानक सुमारे {far} दूर आहे. त्यासाठी सुमारे {t} ठेवा.",
-        "too_near": "{a} आणि {b} जवळजवळ आहेत, त्यामुळे ट्रेनची गरज नाही. चालत, बसने किंवा रिक्षाने जा.",
+        "access": "{x} पासून {station} स्थानक सुमारे {far} दूर आहे. तिथे पोहोचण्यासाठी सुमारे {t} ठेवा.",
+        "too_near": "{a} आणि {b} जवळजवळ आहेत, त्यामुळे ट्रेनची गरज नाही. चालत जा, किंवा बस किंवा रिक्षा घ्या.",
         "metres": "{n} मीटर",
         "km": "{n} किमी",
         "via": "{x} मार्गे",
         "via_later": "{x} मार्गे गेल्यास {t} उशिरा पोहोचाल.",
         "via_same": "दोन्ही मार्गांनी एकाच वेळी पोहोचाल.",
         "via_leave": "{x} मार्गे जाण्यासाठी {t} आधी निघावे लागेल.",
-        "via_best": "सर्वात जलद मार्ग {x} वरूनच जातो.",
-        "no_via": "त्या वेळेच्या आसपास {x} मार्गे जाणारा मार्ग सापडला नाही. त्याशिवाय सर्वात चांगला मार्ग हा आहे.",
+        "via_best": "सर्वात जलद मार्गही {x} मार्गेच जातो.",
+        "no_via": "त्या वेळेच्या आसपास {x} मार्गे जाता येईल असा मार्ग सापडला नाही. त्याशिवाय सर्वात चांगला मार्ग हा आहे.",
         "via_bus": "मी फक्त थेट बस पाहू शकतो, {x} मार्गे जाणाऱ्या नाही.",
-        "unknown_via": "वाटेतील “{name}” नावाचे स्थानक सापडले नाही. पुन्हा लिहा, उदा. “ठाणे मार्गे”.",
+        "unknown_via": "“{name}” नावाचे स्थानक सापडले नाही. ज्या मार्गे जायचे आहे त्याचे नाव पुन्हा लिहा, उदा. “ठाणे मार्गे”.",
         "option": "पर्याय {n}",
-        "leave": "{a} वाजता निघा, {b} वाजता पोहोचा",
-        "get_off": "{x} येथे उतरा, {t}",
-        "walk": "पायी {n} मिनिटे: {x}",
-        "later": "याच मार्गाने, नंतर",
-        "earlier": "याच मार्गाने, आधी",
-        "change": "1 बदल",
-        "changes": "{n} बदल",
+        "leave": "{a} वाजता निघा, {b} वाजता पोहोचाल",
+        "get_off": "{x} येथे {t} वाजता उतरा",
+        "walk": "{n} मिनिटे चाला, {x} पर्यंत",
+        "later": "याच मार्गाच्या पुढच्या गाड्या",
+        "earlier": "याच मार्गाच्या आधीच्या गाड्या",
+        "change": "एकदा गाडी बदला",
+        "changes": "{n} वेळा गाडी बदला",
         "line_towards": "{line}, दिशा: {x}",
-        "fastest": "सर्वात जलद: {x}",
-        "first": "सर्वात आधी पोहोचेल: {x}",
+        "fastest": "सर्वात कमी वेळ: {x}",
+        "first": "याने सर्वात आधी पोहोचाल: {x}",
         "minutes": "{n} मिनिटे",
         "hours": "{h} तास {n} मिनिटे",
-        "direct": "थेट",
+        "direct": "गाडी न बदलता",
         "bus_faster": "बस {r} ने कदाचित लवकर पोहोचाल",
         "around": "अंदाजे {t}",
         "bus_unsure": "ही वेळ फक्त वेळापत्रकातील आहे, त्यामुळे बस कदाचित येणार नाही.",
@@ -294,33 +429,32 @@ TEXT = {
         "board": "{a} येथून पुढच्या गाड्या",
         "today": "आज",
         "tomorrow": "उद्या",
-        "faster": "लवकर पोहोचण्यासाठी, गाडी बदलून:",
+        "faster": "गाडी बदलून लवकर पोहोचा:",
         "towards": "दिशा: {x}",
-        "timetable": "वेळा वेळापत्रकानुसार आहेत, लाइव्ह नाहीत.",
-        "with_live": "लाइव्ह उशीर हा RailRadar चा अंदाज आहे. बाकी वेळा वेळापत्रकानुसार आहेत.",
-        "late": "{n} मिनिटे उशिरा, {t} वाजता सुटेल",
-        "early": "{n} मिनिटे लवकर, {t} वाजता सुटेल",
+        "timetable": "या वेळा वेळापत्रकानुसार आहेत, लाइव्ह नाहीत.",
+        "with_live": "उशिराची लाइव्ह माहिती हा RailRadar चा अंदाज आहे. बाकी वेळा वेळापत्रकानुसार आहेत.",
+        "late": "{n} मिनिटे उशीर, {t} वाजता सुटेल",
+        "early": "वेळेच्या {n} मिनिटे आधी, {t} वाजता सुटेल",
         "on_time": "वेळेवर",
         "platform": "प्लॅटफॉर्म {p}",
         "cancelled": "रद्द: {trains}",
         "miss": "ही ट्रेन उशिरा आहे, त्यामुळे पुढची ट्रेन चुकू शकते.",
-        "way_back": "या गाड्या तुम्ही पोहोचल्यानंतरच्या ({t}) आहेत. दुसऱ्या वेळेसाठी वेळ सांगा.",
+        "way_back": "या गाड्या तुम्ही {t} वाजता पोहोचल्यानंतरच्या आहेत. दुसऱ्या वेळेच्या गाड्यांसाठी वेळ सांगा.",
         "heard": "तुम्ही म्हणालात: {text}",
-        "ask_origin": "तुम्ही कुठून निघणार आहात? स्थानकाचे किंवा ठिकाणाचे नाव पाठवा, किंवा 📎 वापरून लोकेशन पाठवा.",
+        "ask_origin": "तुम्ही कुठून निघणार आहात? स्थानकाचे किंवा ठिकाणाचे नाव पाठवा, किंवा 📎 दाबून लोकेशन पाठवा.",
         "ask_destination": "तुम्हाला कुठे जायचे आहे? स्थानकाचे नाव पाठवा, उदा. “ठाणे”.",
         "unknown": "“{name}” नावाचे रेल्वे किंवा मेट्रो स्थानक सापडले नाही. कृपया नाव पुन्हा पाठवा.",
         "same": "दोन्ही ठिकाणे एकच आहेत. तुम्हाला कुठे जायचे आहे?",
         "no_bus": "आत्ता बसच्या वेळा पाहता येत नाहीत. ट्रेन किंवा मेट्रोबद्दल विचारा.",
         "no_buses": "पुढच्या 3 तासांत तिथून एकही बस सापडली नाही.",
-        "no_direct_bus": "पुढच्या 3 तासांत या प्रवासासाठी थेट बस सापडली नाही. "
-        "ट्रेन किंवा मेट्रोने विचारून पहा.",
+        "no_direct_bus": "पुढच्या 3 तासांत या प्रवासासाठी थेट बस सापडली नाही. ट्रेन किंवा मेट्रोबद्दल विचारून पहा.",
         "unknown_stop": "“{name}” नावाचा बस स्टॉप सापडला नाही. कृपया नाव पुन्हा पाठवा.",
-        "bus_board": "{a} येथून बस",
+        "bus_board": "{a} येथून सुटणाऱ्या बस",
         "bus": "बस {r}",
         "ride": "अंदाजे {n} मिनिटे",
         "live_time": "{t} (लाइव्ह)",
-        "bus_live": "लाइव्ह वेळा अंदाज आहेत. बाकी वेळा वेळापत्रकानुसार आहेत, त्यामुळे काही मिनिटे आधी पोहोचा.",
-        "bus_timetable": "वेळा वेळापत्रकानुसार आहेत, लाइव्ह नाहीत. काही मिनिटे आधी पोहोचा.",
+        "bus_live": "लाइव्ह वेळा अंदाजे आहेत. बाकी वेळा वेळापत्रकानुसार आहेत, त्यामुळे काही मिनिटे आधी पोहोचा.",
+        "bus_timetable": "या वेळा वेळापत्रकानुसार आहेत, लाइव्ह नाहीत. काही मिनिटे आधी पोहोचा.",
         "no_route": "त्या वेळेच्या आसपास या प्रवासासाठी ट्रेन किंवा मेट्रो सापडली नाही.",
         "down": "आत्ता वेळा पाहता येत नाहीत. कृपया काही मिनिटांनी पुन्हा प्रयत्न करा.",
         "not_yet": "हे मला अजून करता येत नाही. मी ट्रेन, मेट्रो आणि बसच्या वेळा सांगू शकतो.",
@@ -335,6 +469,13 @@ EMOJI = {
     "late": "🔴", "early": "🟡", "on_time": "🟢", "live_time": "🟢",
     "timetable": "🕒", "bus_timetable": "🕒", "with_live": "📡", "bus_live": "📡",
     "faster": "⚡", "walk": "🚶", "miss": "⚠️", "cancelled": "❌", "way_back": "↩️",
+    "with_auto": "🛺", "with_auto_leave": "🛺", "mixed_note": "🕒", "no_direct_short": "🚌",
+    "no_alerts": "ℹ️", "no_alerts_all": "ℹ️", "no_notices_short": "ℹ️", "alerts_down": "😕",
+    "no_source": "ℹ️", "ask_trip": "🚆",
+    "remind_set": "⏰", "leaves_in": "⏰", "set_off_in": "⏰", "leaves_now": "⏰", "missed": "😕",
+    "train_cancelled": "❌", "leaves_live": "🟢", "no_reminders": "⏰", "your_reminders": "⏰",
+    "reminder_off": "✅", "too_soon": "⏱️", "too_many": "✋", "nearest_time": "🔍", "none_then": "😕",
+    "metro_often": "🚇",
     "bus": "🚌", "bus_board": "🚌", "bus_faster": "🚌",
     "heard": "🎤", "ask_origin": "📍", "ask_destination": "📍", "help": "👋", "off_topic": "🙏",
     "unknown": "🔍", "unknown_stop": "🔍", "unknown_via": "🔍", "access": "📍", "access_pin": "📍", "near_you": "📍", "emergency": "🆘", "more_on_maps": "🔎", "late_short": "🔴", "on_time_short": "🟢", "early_short": "🟡", "live_short": "🟢", "near_live": "🕒", "tap_place": "🗺️", "directions": "🧭", "no_service": "😕", "near": "📍", "share": "📍", "nothing_near": "😕", "where_to": "💬", "too_near": "🚶", "no_via": "😕", "same": "🤔", "no_route": "😕", "no_bus": "😕",
@@ -355,12 +496,17 @@ SERVICE_ICONS = {
     "hospital": "🏥", "police": "👮", "fire_station": "🚒", "pharmacy": "💊", "toilet": "🚻",
     "atm": "🏧", "petrol": "⛽",
 }  # fmt: skip
+ALERTS = {"closed": "⛔", "delays": "🔴", "changed": "⚠️", "notice": "⚠️", "normal": "✅"}
+# Where the operators post, by line
+POSTS = dict.fromkeys(("2A", "2B", "7", "M"), "MMMOCL_Official")
+POSTS |= {"1": "MumbaiMetro01", "3": "MumbaiMetro3"}
 VEHICLES = {"train": "🚆", "metro": "🚇", "bus": "🚌"}
+SHOWN_CLOSED = 3  # stations
 SHORT_WALK = 3  # minutes; shorter walks are not worth mentioning
 
 RAIL_LINES = {
-    "Western line": {"hi": "पश्चिम लाइन", "mr": "पश्चिम मार्ग"},
-    "Central line": {"hi": "मध्य लाइन", "mr": "मध्य मार्ग"},
+    "Western line": {"hi": "वेस्टर्न लाइन", "mr": "पश्चिम मार्ग"},
+    "Central line": {"hi": "सेंट्रल लाइन", "mr": "मध्य मार्ग"},
     "Harbour line": {"hi": "हार्बर लाइन", "mr": "हार्बर मार्ग"},
     "Trans-Harbour line": {"hi": "ट्रांस-हार्बर लाइन", "mr": "ट्रान्स-हार्बर मार्ग"},
     "Port line": {"hi": "पोर्ट लाइन", "mr": "पोर्ट मार्ग"},
@@ -465,6 +611,8 @@ def _length(time: timedelta, language: str) -> str:
     hours, minutes = divmod(total, 60)
     if not hours or not minutes:
         return say("minutes", language, n=total)
+    if hours == 1:
+        return say("hour", language, n=minutes)
     return say("hours", language, h=hours, n=minutes)
 
 
@@ -497,7 +645,10 @@ def _took(journey: Journey, statuses: dict[Ride | Departure, Status]) -> timedel
 
 
 def _changes(journey: Journey, language: str) -> str:
-    changes = len(journey.rides) - 1
+    return _change_count(len(journey.rides) - 1, language)
+
+
+def _change_count(changes: int, language: str) -> str:
     return say(("direct", "change")[changes] if changes < 2 else "changes", language, n=changes)
 
 
@@ -511,6 +662,113 @@ def way(journey: Journey) -> tuple:
             for r in journey.rides
         ),
     )
+
+
+def _walk(minutes: int, to: str, language: str) -> str:
+    return say("walk", language, n=minutes, x=to)
+
+
+def _steps(
+    journey: Journey,
+    statuses: dict[Ride | Departure, Status],
+    stations: Stations,
+    language: str,
+    start: str = "",
+    end: str = "",
+) -> list[str]:
+    """One block for each ride and each walk. `start` and `end` are the names in the title."""
+
+    def name(english: str) -> str:
+        return _short(stations.translate(english, language))
+
+    rides, blocks = journey.rides, []
+    if journey.walk_before >= SHORT_WALK:
+        blocks.append(_walk(journey.walk_before, name(rides[0].origin), language))
+    for i, ride in enumerate(rides):
+        a, b = name(ride.origin), name(ride.destination)
+        if i:
+            minutes = journey.walks[i - 1] if journey.walks else 0
+            if minutes >= SHORT_WALK or ride.origin != rides[i - 1].destination:
+                blocks.append(_walk(max(1, minutes), f"{vehicle(ride)} {a}", language))
+        if i == 1 and misses_change(journey, statuses):
+            blocks.append(say("miss", language))
+        line, *late = _line(ride, statuses.get(ride) if i == 0 else None, stations, language)
+        departs = f"{vehicle(ride)} {bold(f'{ride.departs:%H:%M}')}"
+        if len(rides) == 1 and (a, b) == (start, end):
+            blocks.append("\n".join([f"{departs} {line}", *late]))
+            continue
+        gets_in = ride.arrives + (_late(ride, statuses) if i == 0 else timedelta(0))
+        get_off = say("get_off", language, x=bold(b), t=f"{gets_in:%H:%M}")
+        blocks.append("\n".join([f"{departs} {a}", line, *late, get_off]))
+    if journey.walk_after >= SHORT_WALK:
+        blocks.append(_walk(journey.walk_after, end, language))
+    return blocks
+
+
+def mixed(
+    trip: Mixed,
+    titles: list[str],
+    auto: datetime | None,
+    now: datetime,
+    stations: Stations,
+    language: str,
+    arrive_by: bool = False,
+) -> str:
+    """A trip by bus and train, step by step. `auto` is when an auto would get them there, or
+    with `arrive_by` when they could set off, if that is better."""
+    journey, rides = trip.journey, trip.journey.rides
+    start, end = map(_short, titles)
+    first = _short(stations.translate(rides[0].origin, language))
+    statuses = {rides[0]: trip.status} if trip.status else {}
+
+    def ride_bus(bus: Bus) -> str:
+        time = f"{EMOJI['bus']} {bold(f'{bus.departs:%H:%M}')} {bus.origin}"
+        if bus.live:
+            time += f" {say('live_short', language)}"
+        line = say("line_towards", language, line=_bus_name(bus, language), x=bus.towards)
+        gets_in = say("around", language, t=f"{bus.arrives:%H:%M}")
+        return "\n".join([time, line, say("get_off", language, x=bold(bus.destination), t=gets_in)])
+
+    def walk(minutes: int, to: str) -> list[str]:
+        return [_walk(minutes, to, language)] if minutes >= SHORT_WALK else []
+
+    before, after = trip.before, trip.after
+    station = f"{vehicle(rides[0])} {first}"
+    blocks = []
+    if before:
+        blocks += [*walk(before.walk_before, before.origin), ride_bus(before)]
+        blocks += walk(before.walk_after + journey.walk_before, station)
+    else:
+        blocks += walk(trip.walk_before + journey.walk_before, station)
+    blocks += _steps(replace(journey, walk_before=0, walk_after=0), statuses, stations, language)
+    if after:
+        stop = f"{EMOJI['bus']} {after.origin}"
+        blocks += [*walk(journey.walk_after + after.walk_before, stop), ride_bus(after)]
+        blocks += walk(after.walk_after, end)
+    else:
+        blocks += walk(journey.walk_after + trip.walk_after, end)
+
+    order = [*([EMOJI["bus"]] if before else []), *map(vehicle, rides)]
+    order += [EMOJI["bus"]] if after else []
+    gets_in = f"{trip.ends:%H:%M}"
+    times = say(
+        "leave",
+        language,
+        a=bold(f"{trip.starts:%H:%M}"),
+        b=bold(say("around", language, t=gets_in) if after else gets_in),
+    )
+    took = bold(_length(_between(trip.starts, trip.ends), language))
+    head = f"{took}, {_change_count(trip.vehicles - 1, language)}\n{times}"
+    title = _title(f"{start} → {end}", trip.starts, now, language)
+    text = "\n\n".join([f"{''.join(dict.fromkeys(order))} {title}\n{head}", *blocks])
+    if auto:
+        key = "with_auto_leave" if arrive_by else "with_auto"
+        text += f"\n\n{DIVIDER}\n\n{say(key, language, t=bold(f'{auto:%H:%M}'))}"
+    return f"{text}\n\n{italic(say('mixed_note', language))}"
+
+
+def _bus_name(bus: Bus, language: str) -> str:
+    return TEXT[language]["bus"].format(r=bus.route)
 
 
 def journeys(
@@ -533,39 +791,12 @@ def journeys(
     `via` is the place the second way goes through, because they asked to compare it.
     """
 
-    def name(english: str) -> str:
-        return _short(stations.translate(english, language))
-
     best = found[0]
     start = _short(stations.name(best.origin, language))
     end = _short(stations.name(best.destination, language))
 
-    def walk(minutes: int, to: str) -> str:
-        return say("walk", language, n=minutes, x=to)
-
     def steps(journey: Journey) -> list[str]:
-        rides, blocks = journey.rides, []
-        if journey.walk_before >= SHORT_WALK:
-            blocks.append(walk(journey.walk_before, name(rides[0].origin)))
-        for i, ride in enumerate(rides):
-            a, b = name(ride.origin), name(ride.destination)
-            if i:
-                minutes = journey.walks[i - 1] if journey.walks else 0
-                if minutes >= SHORT_WALK or ride.origin != rides[i - 1].destination:
-                    blocks.append(walk(max(1, minutes), f"{vehicle(ride)} {a}"))
-            if i == 1 and misses_change(journey, statuses):
-                blocks.append(say("miss", language))
-            line, *late = _line(ride, statuses.get(ride) if i == 0 else None, stations, language)
-            departs = f"{vehicle(ride)} {bold(f'{ride.departs:%H:%M}')}"
-            if len(rides) == 1 and (a, b) == (start, end):
-                blocks.append("\n".join([f"{departs} {line}", *late]))
-                continue
-            gets_in = ride.arrives + (_late(ride, statuses) if i == 0 else timedelta(0))
-            get_off = say("get_off", language, x=bold(b), t=f"{gets_in:%H:%M}")
-            blocks.append("\n".join([f"{departs} {a}", line, *late, get_off]))
-        if journey.walk_after >= SHORT_WALK:
-            blocks.append(walk(journey.walk_after, end))
-        return blocks
+        return _steps(journey, statuses, stations, language, start, end)
 
     def in_short(journey: Journey, like: Journey) -> str:
         """Its times, and anything that differs from a trip on the same route."""
@@ -839,3 +1070,155 @@ def buses(
         blocks.append("\n".join([*lines, ", ".join(times)]))
     live = any(bus.live for bus in found)
     return "\n\n".join([*blocks, italic(say("bus_live" if live else "bus_timetable", language))])
+
+
+def leaving(
+    what: Ride | Departure | Bus, set_off: datetime, stations: Stations, language: str
+) -> Leaving:
+    """A departure as we keep it for a reminder."""
+    if isinstance(what, Bus):
+        name = _bus_name(what, language)
+        return Leaving(
+            "bus",
+            name,
+            what.towards,
+            what.origin,
+            what.departs,
+            set_off,
+            None,
+            what.stop,
+            what.trip,
+        )
+    line = line_name(what.line, language)
+    if what.every:
+        line += f", {say('every', language, n=what.every)}"
+    if isinstance(what, Ride):
+        place = stations.translate(what.origin, language)
+    else:
+        place = stations.name(what.stop, language)
+    kind = "metro" if what.stop.startswith("metro:") else "train"
+    towards = _towards(what, stations, language)
+    route = what.line[0] or "" if kind == "metro" else ""
+    place = _short(place)
+    return Leaving(
+        kind, line, towards, place, what.departs, set_off, what.number, what.stop, route=route
+    )
+
+
+def _what(what: Leaving, language: str) -> str:
+    line = say("line_towards", language, line=what.line, x=what.towards)
+    return f"{VEHICLES[what.kind]} {bold(f'{what.departs:%H:%M}')} {what.place}\n{line}"
+
+
+def _needs_door(what: Leaving) -> bool:
+    return what.departs - what.set_off >= timedelta(minutes=1)
+
+
+def reminder_set(reminder: Reminder, now: datetime) -> str:
+    language, what, before = reminder.language, reminder.what, reminder.before
+    title = _title(
+        say("remind_set", language, t=f"{reminder.at:%H:%M}"), reminder.at, now, language
+    )
+    if _needs_door(what):
+        when = say("remind_door", language, n=before, t=f"{what.set_off:%H:%M}")
+    else:
+        when = say("remind_before" if before else "remind_now_set", language, n=before)
+    return "\n\n".join([title, _what(what, language), when])
+
+
+def reminder(
+    reminder: Reminder,
+    departs: datetime,
+    live: bool,
+    status: Status | None,
+    gone: bool,
+    now: datetime,
+    notice: str = "",
+    shut: bool = False,
+) -> str:
+    """The message itself. `departs` is what we expect now, with any delay. `notice` is about
+    its metro line, and `shut` means that it is closed."""
+    language, what = reminder.language, reminder.what
+    if shut and not gone:
+        return f"{notice}\n\n{_what(what, language)}"
+    if status and status.cancelled:
+        return f"{_what(what, language)}\n{say('train_cancelled', language)}"
+    if gone:
+        return f"{say('missed', language)}\n\n{_what(what, language)}"
+    door = _needs_door(what)
+    left = departs - now - (what.departs - what.set_off if door else timedelta(0))
+    minutes = round(left.total_seconds() / 60)
+    key = "leaves_now" if minutes < 1 and not door else "set_off_in" if door else "leaves_in"
+    lines = [_what(what, language)]
+    if status and status.platform:
+        lines[0] += f", {say('platform', language, p=status.platform)}"
+    if status and status.live:
+        train = Departure((None, None), "", what.departs)
+        lines.append(_delay(train, status, language))
+    elif live:
+        lines.append(say("leaves_live", language, t=bold(f"{departs:%H:%M}")))
+    else:
+        lines += ["", italic(say("timetable", language))]
+    text = f"{bold(say(key, language, n=max(0, minutes)))}\n\n" + "\n".join(lines)
+    return f"{text}\n\n{notice}" if notice else text
+
+
+def cancel_label(reminder: Reminder) -> str:
+    return f"❌ {reminder.what.departs:%H:%M} {reminder.what.towards}"
+
+
+def my_reminders(found: list[Reminder], now: datetime, language: str) -> str:
+    if not found:
+        return say("no_reminders", language)
+    rows = [
+        f"{_title(f'{r.at:%H:%M}', r.at, now, language)}\n{_what(r.what, language)}" for r in found
+    ]
+    return "\n\n".join([bold(say("your_reminders", language)), *rows])
+
+
+def line_names(lines: tuple[str, ...], language: str) -> str:
+    return ", ".join(line_name((line, None), language) for line in lines)
+
+
+def alert(
+    alert: Alert, now: datetime, language: str, stations: Stations | None = None, full: bool = False
+) -> str:
+    """What kind of notice, for which line, and where to read it. `full` adds their own words,
+    which are always there if the kind alone says too little."""
+    names = (
+        [stations.name(s, language) for s in alert.stops if s in stations.names] if stations else []
+    )
+    key = f"al_{alert.kind}"
+    if alert.kind == "closed":
+        key = "al_notice" if alert.stops and not names else "al_closed" if names else "al_line"
+    title = line_names(alert.lines, language) or say("metro_all", language)
+    more = f" +{len(names) - SHOWN_CLOSED}" if len(names) > SHOWN_CLOSED else ""
+    title += f": {say(key, language, x=', '.join(names[:SHOWN_CLOSED]) + more)}"
+    if starts := alert.starts(now):
+        title += f" ({say('al_from', language, t=f'{starts:%d/%m, %H:%M}')})"
+    lines = [f"{ALERTS[alert.kind]} {bold(title)}"]
+    words = (
+        alert.words.get(language) or alert.words.get("en") or next(iter(alert.words.values()), "")
+    )
+    if words and (full or key not in ("al_closed", "al_line")):
+        lines.append(f"“{words}”")
+    source = say("al_via", language, x=link("reclaim.city", "https://reclaim.city"))
+    post = [link(say("al_post", language), alert.url)] if alert.url else []
+    return "\n".join([*lines, ", ".join([*post, source])])
+
+
+def no_alerts(title: str, lines: tuple[str, ...], down: bool, language: str) -> str:
+    """Not that all is well: only that we have heard of nothing."""
+    posts = {}
+    for line in lines or ("1", "2A", "7", "3"):
+        if line in POSTS:
+            posts.setdefault(POSTS[line], []).append(line)
+    if lines and not posts:
+        return say("no_source", language, x=title)
+    links = [
+        link(line_names(tuple(some), language), f"https://x.com/{who}")
+        for who, some in posts.items()
+    ]
+    known = say("no_alerts", language, x=title) if title else say("no_alerts_all", language)
+    known = say("alerts_down", language) if down else known
+    return f"{known}\n\n{say('their_posts', language, x=', '.join(links))}"

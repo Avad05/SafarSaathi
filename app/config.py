@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     whatsapp_phone_number_id: str = ""
     whatsapp_verify_token: str = ""
 
+    auto_update: bool = True  # look for new timetables by itself, about once a day
+
     otp_url: str = "http://localhost:8080/otp/gtfs/v1"
 
     @property

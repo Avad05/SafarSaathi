@@ -10,11 +10,12 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from app.stops.landmarks import Spot
+from app.transit.alerts import Alert
 from app.understanding.schema import Query, When
 
 KEEP_SECONDS = 600
 PIN_LASTS = timedelta(minutes=10)
-Button = Literal["later", "back", "bus", "train", "services"]
+Button = Literal["later", "back", "bus", "train", "auto", "services", "remind"]
 
 
 @dataclass
@@ -27,7 +28,13 @@ class Session:
     not_before: datetime | None = None  # for the way back: they must get there first
     buttons: list[Button] = field(default_factory=list)  # that make sense after the last reply
     places: list[tuple[str, str]] = field(default_factory=list)  # label, and what to show on a map
-    by_rail: bool = False
+    chat: int | None = None  # who to send a reminder to
+    trains: list[tuple] = field(default_factory=list)  # what we showed, and when to set off for it
+    unset: list[tuple[str, str]] = field(default_factory=list)  # label, and reminder to cancel
+    notices: list[Alert] = field(default_factory=list)  # closures and delays on this trip
+    by_rail: bool = False  # they pressed "by train"
+    by_auto: bool = False  # or "with an auto"
+    from_door: bool = False  # `shown_until` is when they set off, not when a train leaves
     pin: Spot | None = None  # the location they shared, forgotten with the rest
     pin_time: datetime | None = None
     reply_id: str | None = None  # so a button on an older reply is not taken for this one
@@ -97,17 +104,19 @@ class Session:
         """The follow-up a button stands for, as if they had asked it."""
         old = self.question
         self.by_rail = button == "train"  # even if a bus is quicker
-        if button == "train":
+        self.by_auto = button == "auto"
+        if button == "train" or (button == "auto" and old.mode == "bus"):
             # "any" in a follow-up keeps the last vehicle, so the bus has to go first
             self.question = old = old.model_copy(update={"mode": "any", "route": None})
         back = button == "back"
+        intent = "set_reminder" if button == "remind" else old.intent
         if button == "services":
             nearby = {"intent": "nearest_stop", "service": "all", "destination": None}
             return old.model_copy(update={**nearby, "heard": None, "follow_up": True})
         return Query(
             heard=None,
             language=old.language,
-            intent=old.intent,
+            intent=intent,
             origin=old.destination if back else None,
             destination=old.origin if back else None,
             via=None,
@@ -143,7 +152,7 @@ class Sessions:
         now = time.monotonic()
         self._sessions = {c: s for c, s in self._sessions.items() if now - s.used < KEEP_SECONDS}
         session = self._sessions.setdefault(chat, Session())
-        session.used = now
+        session.used, session.chat = now, chat
         return session
 
     def forget(self, chat: int) -> None:

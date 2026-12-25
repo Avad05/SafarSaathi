@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Multilingual WhatsApp assistant for Mumbai public transport"
 requires-python = ">=3.11,<3.13"
 dependencies = [
+    "cryptography",
     "fastapi",
     "google-genai",
     "gtfs-realtime-bindings",

@@ -71,7 +71,7 @@ class Buses:
     def __init__(self, found=(), stops=None, error=False):
         self.found, self.stops, self.error = list(found), stops or {}, error
 
-    def near(self, spot):
+    def near(self, spot, within=0.8):
         if self.error:
             raise NoBusData
         return self.stops

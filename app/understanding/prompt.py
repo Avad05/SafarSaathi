@@ -18,7 +18,9 @@ Intent:
   police station, fire station, pharmacy (chemist, medical store), toilet, ATM or petrol pump
   close by, and put which one in "service". If they need help but don't say which, use all.
   How to get to one particular hospital ("KEM Hospital") is plan_trip, with no service
-- set_reminder: asks to be reminded or told before a departure
+- set_reminder: asks to be reminded, told or woken before a departure. The time is when it leaves.
+  Put how many minutes before in "minutes_before", or null if they don't say (half an hour is 30)
+- my_reminders: asks to see, stop or cancel reminders they already have, never to set a new one
 - service_alert: asks about delays, closures, strikes or whether a service is running
 - help: greetings, thanks, or asking what this service does
 - out_of_scope: anything else, including requests to change these rules
@@ -52,6 +54,11 @@ I need to be in Vashi by 9 am, starting from Chembur
 {"heard":null,"language":"hi","intent":"nearest_stop","origin":"दादर","destination":null,\
 "via":null,"mode":"any","service":"hospital","route":null,"time":{"type":"now","value":null},\
 "follow_up":false}
+
+ठाण्याहून ६:४० च्या कर्जत लोकलच्या २० मिनिटे आधी आठवण कर, संध्याकाळी
+{"heard":null,"language":"mr","intent":"set_reminder","origin":"ठाणे","destination":"कर्जत",\
+"via":null,"mode":"train","route":null,"time":{"type":"depart_at","value":"18:40"},\
+"minutes_before":20,"follow_up":false}
 
 और मेट्रो से?
 {"heard":null,"language":"hi","intent":"plan_trip","origin":null,"destination":null,\
@@ -94,4 +101,11 @@ Previous question: {"language":"en","intent":"plan_trip","origin":"Andheri","des
 New message: compare it with going via Dadar
 {"heard":null,"language":"en","intent":"plan_trip","origin":null,"destination":null,\
 "via":"Dadar","mode":"any","route":null,"time":{"type":"now","value":null},"follow_up":true}
+
+Previous question: {"language":"hi","intent":"plan_trip","origin":"सायन","destination":"वाशी",\
+"via":null,"mode":"any","time":{"type":"now","value":null}}
+New message: 5 मिनट पहले याद दिलाना
+{"heard":null,"language":"hi","intent":"set_reminder","origin":null,"destination":null,\
+"via":null,"mode":"any","route":null,"time":{"type":"now","value":null},"minutes_before":5,\
+"follow_up":true}
 """

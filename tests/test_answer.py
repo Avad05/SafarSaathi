@@ -10,7 +10,7 @@ import pytest
 from app import orchestrator
 from app.replies.markup import plain
 from app.replies.render import EMOJI, TEXT, say
-from app.stops.resolver import Stations
+from app.stops.resolver import CSMT, NICKNAMES, Place, Stations
 from app.transit import otp
 from app.transit.otp import IST, Departure, Journey, PlannerDown, Ride
 from app.transit.railradar import Status
@@ -153,7 +153,7 @@ def test_next_train(monkeypatch, stations):
 
 def test_marathi_reply_uses_marathi_names(monkeypatch, stations):
     text = reply(monkeypatch, stations, query(language="mr"), [journey(23, 70)])
-    assert text.startswith("🚆 कांजूर मार्ग → कल्याण जंक्शन\n47 मिनिटे, थेट")
+    assert text.startswith("🚆 कांजूर मार्ग → कल्याण जंक्शन\n47 मिनिटे, गाडी न बदलता")
     assert "मध्य मार्ग, दिशा: कल्याण जंक्शन" in text
 
 
@@ -317,3 +317,29 @@ def test_a_walk_that_should_have_started_already_is_not_offered(monkeypatch, sta
     text = reply(monkeypatch, stations, query(), [late, in_time])
     assert "13:43" not in text
     assert "Leave 14:08, reach 15:15\n\n🚶 Walk 22 min to Kanjur Marg" in text
+
+
+def test_every_name_of_csmt_finds_its_trains_and_its_metro():
+    assert NICKNAMES["rail:CSMT"] == NICKNAMES["metro:csmt"]
+    assert {"csmt", "cst", "vt", "वीटी", "छत्रपती शिवाजी महाराज टर्मिनस"} <= set(CSMT)
+
+
+@pytest.mark.parametrize(
+    "walk, boards, elsewhere",
+    [(9, "metro:csmt", True), (0, "metro:csmt", False), (9, "rail:MSD", False)],
+)
+def test_walking_from_one_csmt_to_the_other_is_no_trip_of_its_own(walk, boards, elsewhere):
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=IST)
+    ride = otp.Ride("SUBWAY", ("3", None), "Aarey", "CSMT", "BKC", now, now, stop=boards)
+    trip = otp.Journey(now, now, (ride,), "rail:CSMT", "metro:bkc", walk, 0)
+    origin = Place(("rail:CSMT", "metro:csmt"))
+    assert orchestrator._starts_elsewhere(trip, origin) == elsewhere
+
+
+def test_grammar_that_was_wrong_before():
+    """A commuter pointed these out. "समय" is plural here, and a delay needs its "की"."""
+    hindi = TEXT["hi"]
+    assert say("late", "hi", n=19, t="12:51").endswith("19 मिनट की देरी, 12:51 बजे छूटेगी")
+    assert "पहुँचेंगे" in hindi["leave"]
+    assert not [key for key, text in hindi.items() if "समय टाइमटेबल के अनुसार है।" in text]
+    assert not [key for key, text in hindi.items() if "देख पा रहा।" in text]

@@ -14,6 +14,7 @@ Intent = Literal[
     "plan_trip",
     "nearest_stop",
     "set_reminder",
+    "my_reminders",
     "service_alert",
     "help",
     "out_of_scope",
@@ -38,6 +39,9 @@ class Query(BaseModel):
     )
     route: str | None = Field(description="Bus route number or line name, if the user gave one")
     time: When
+    minutes_before: int | None = Field(
+        default=None, description="Reminders only: how long before the departure, if they said it"
+    )
     follow_up: bool = Field(description="True if it only makes sense with the previous question")
 
 

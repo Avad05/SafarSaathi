@@ -69,6 +69,46 @@ def add_links(raw: Path, cropped: Path, dest: Path) -> None:
         shutil.move(cropped.parent / linked, dest)
 
 
+def build(
+    graph: Path,
+    feeds: list[str],
+    raw: Path,
+    heap: str = "2200m",
+    limit: str | None = None,
+    cpus: str | None = None,
+    report: bool = False,
+) -> None:
+    """Build a graph in this folder. `heap`, `limit` and `cpus` are how much it may use."""
+    graph.mkdir(parents=True, exist_ok=True)
+    cropped = raw / "map" / "mumbai.osm.pbf"
+    if not cropped.exists():
+        crop_map(raw / "map" / "western-zone.osm.pbf", cropped)
+    print(f"Map: {cropped.stat().st_size / 1e6:.1f} MB", flush=True)
+    add_links(raw, cropped, graph / cropped.name)
+    for feed in feeds:
+        shutil.copy(raw / feed / f"{feed}.gtfs.zip", graph)
+
+    for name in ("build-config.json", "router-config.json"):
+        config = json.loads(Path("otp", name).read_text())
+        for key in ("transitFeeds", "updaters"):
+            if key in config:
+                config[key] = [item for item in config[key] if item["feedId"] in feeds]
+        if name == "build-config.json" and report:
+            config["dataImportReport"] = True
+        (graph / name).write_text(json.dumps(config, indent=2))
+
+    started = time.monotonic()
+    run(
+        "docker", "run", "--rm", "--name", "safarsaathi-otp-build",
+        *(["--memory", limit] if limit else []),
+        *(["--cpus", cpus] if cpus else []),
+        "-e", f"JAVA_TOOL_OPTIONS=-Xmx{heap}",
+        "-v", f"{graph.resolve()}:/var/opentripplanner", OTP_IMAGE, "--build", "--save",
+    )  # fmt: skip
+    size = (graph / "graph.obj").stat().st_size / 1e6
+    print(f"Built {graph.name} in {time.monotonic() - started:.0f} s, graph.obj is {size:.0f} MB")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("name")
@@ -81,34 +121,7 @@ def main() -> None:
     raw = max(p for p in Path("data/raw").iterdir() if p.is_dir())
     print(f"Using feeds downloaded on {raw.name}", flush=True)
     graph = Path("data/graph") / args.name
-    graph.mkdir(parents=True, exist_ok=True)
-
-    cropped = raw / "map" / "mumbai.osm.pbf"
-    if not cropped.exists():
-        crop_map(raw / "map" / "western-zone.osm.pbf", cropped)
-    print(f"Map: {cropped.stat().st_size / 1e6:.1f} MB", flush=True)
-    add_links(raw, cropped, graph / cropped.name)
-    for feed in args.feeds:
-        shutil.copy(raw / feed / f"{feed}.gtfs.zip", graph)
-
-    for name in ("build-config.json", "router-config.json"):
-        config = json.loads(Path("otp", name).read_text())
-        for key in ("transitFeeds", "updaters"):
-            if key in config:
-                config[key] = [item for item in config[key] if item["feedId"] in args.feeds]
-        if name == "build-config.json" and args.report:
-            config["dataImportReport"] = True
-        (graph / name).write_text(json.dumps(config, indent=2))
-
-    started = time.monotonic()
-    run(
-        "docker", "run", "--rm", "--name", "safarsaathi-otp-build",
-        *(["--memory", args.limit] if args.limit else []),
-        "-e", f"JAVA_TOOL_OPTIONS=-Xmx{args.heap}",
-        "-v", f"{graph.resolve()}:/var/opentripplanner", OTP_IMAGE, "--build", "--save",
-    )  # fmt: skip
-    size = (graph / "graph.obj").stat().st_size / 1e6
-    print(f"Built {args.name} in {time.monotonic() - started:.0f} s, graph.obj is {size:.0f} MB")
+    build(graph, args.feeds, raw, args.heap, args.limit, report=args.report)
 
 
 if __name__ == "__main__":

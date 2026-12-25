@@ -53,6 +53,9 @@ POWAI = Spot({"en": "Powai", "hi": "पवई"}, 19.1, 72.9, 3)
 
 
 class Stations:
+    def __init__(self):
+        self.where = {}
+
     def find(self, name, mode="any"):
         return None if name == "Powai" else Place((name,))
 
@@ -77,6 +80,15 @@ class FakeBuses:
     def find(self, name, stations):
         self.asked.append(name)
         return BusStops({name: 0.0}, self.station)
+
+    def near(self, spot, within=0.8):
+        return {}
+
+    def where(self, place):
+        return []
+
+    def links(self, place, back=False):
+        return {}
 
     async def next(self, *args):
         if self.error:
@@ -455,3 +467,21 @@ def test_next_train_from_a_landmark(ask, monkeypatch):
     )
     assert text.startswith("📍 Powai is about 3 km from Kanjur Marg")
     assert asked[-1] == (("Kanjur Marg",), "14:25")  # not Vikhroli's trains too
+
+
+def test_a_late_train_is_paired_with_the_next_one_it_can_catch(ask):
+    found = [with_change(13), with_change(33)]
+    text = ask(found, FakeBuses(), delay=15)
+    # Gets to Ghatkopar at 14:35, so it takes the train that the 14:33 was meant for
+    assert "Leave 14:28, reach 15:01" in text
+    assert render.say("miss", "en") not in text
+
+
+def test_via_leaves_out_trips_that_miss_their_change(ask):
+    text = ask([via_thane(10)], FakeBuses(), through=[via_thane(10)], via="Thane", delay=20)
+    assert text.startswith(render.say("no_via", "en", x="Thane"))
+
+
+def test_via_can_be_the_fastest_even_if_the_first_search_missed_it(ask):
+    text = ask([with_change(30)], FakeBuses(), through=[via_thane(5)], via="Thane")
+    assert text.startswith(render.say("via_best", "en", x="Thane"))

@@ -33,6 +33,11 @@ class Metro:
     def __init__(self, raw: Path = Path("data/raw")):
         self._raw = raw
 
+    def reload(self) -> None:
+        """Read the newest timetable the next time it is needed."""
+        for name in ("_patterns", "routes", "_lines"):
+            self.__dict__.pop(name, None)
+
     @cached_property
     def _patterns(self) -> dict[str, list[Pattern]]:
         """Station -> what runs from it."""
@@ -69,6 +74,41 @@ class Metro:
                     )
                 )
         return found
+
+    @cached_property
+    def routes(self) -> dict[str, tuple[str, str]]:
+        """Route ID -> the short name of its line, and its operator's ID."""
+        files = list(self._raw.glob("*/metro/metro.gtfs.zip"))
+        if not files:
+            return {}
+        with zipfile.ZipFile(max(files)) as z:
+            return {
+                r["route_id"]: (r["route_short_name"], r.get("agency_id", ""))
+                for r in _rows(z, "routes")
+            }
+
+    @cached_property
+    def _lines(self) -> dict[str, tuple[str, ...]]:
+        files = list(self._raw.glob("*/metro/metro.gtfs.zip"))
+        if not files:
+            return {}
+        with zipfile.ZipFile(max(files)) as z:
+            route = {t["trip_id"]: t["route_id"] for t in _rows(z, "trips")}
+            calls = {
+                (t["stop_id"].split(":")[0], route[t["trip_id"]]) for t in _rows(z, "stop_times")
+            }
+        found = defaultdict(set)
+        for stop, line in calls:
+            found[f"metro:{stop}"].add(self.routes[line][0])
+        return {stop: tuple(sorted(lines)) for stop, lines in found.items()}
+
+    def lines_at(self, stop: str) -> tuple[str, ...]:
+        """The short names of the lines at this station."""
+        return self._lines.get(stop, ())
+
+    def has_gaps(self, stop: str) -> bool:
+        """Whether trains here run every few minutes instead of at fixed times."""
+        return stop in self._patterns
 
     def departures(self, stops: tuple[str, ...], when: datetime) -> list[Departure]:
         """What runs from these stations at this time, or starts within 4 hours, as in otp.py."""
