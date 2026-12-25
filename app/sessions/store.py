@@ -5,7 +5,7 @@ Kept in memory only, never written to disk or logged. Restarting the bot forgets
 
 import asyncio
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -28,6 +28,7 @@ class Session:
     not_before: datetime | None = None  # for the way back: they must get there first
     buttons: list[Button] = field(default_factory=list)  # that make sense after the last reply
     places: list[tuple[str, str]] = field(default_factory=list)  # label, and what to show on a map
+    tickets: list[str] = field(default_factory=list)  # what the last trip needs, see fares.py
     chat: int | None = None  # who to send a reminder to
     trains: list[tuple] = field(default_factory=list)  # what we showed, and when to set off for it
     unset: list[tuple[str, str]] = field(default_factory=list)  # label, and reminder to cancel
@@ -40,6 +41,12 @@ class Session:
     reply_id: str | None = None  # so a button on an older reply is not taken for this one
     used: float = 0.0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # one message at a time
+
+    def clear(self) -> None:
+        """Forget what they told us. A message that is waiting for the lock still holds this."""
+        new = Session(chat=self.chat, used=self.used, lock=self.lock)
+        for one in fields(self):
+            setattr(self, one.name, getattr(new, one.name))
 
     def context(self) -> str | None:
         """What Gemini needs to know to understand a follow-up."""
@@ -92,6 +99,16 @@ class Session:
         self.time_given = now
         self.missing = self.shown_until = self.arrives = self.not_before = None
         return new
+
+    def ask_where(self, language: str, now: datetime) -> None:
+        """They pressed /location. If we had asked where they start from, this is the answer."""
+        if self.missing == "origin":
+            return
+        nowhere = dict.fromkeys(("heard", "origin", "destination", "via", "route"))
+        time = When(type="now", value=None)
+        near = {"language": language, "intent": "nearest_stop", "mode": "any", "follow_up": False}
+        self.start(Query(**nowhere, **near, time=time), now)
+        self.ask_for("origin")
 
     def share(self, pin: Spot, now: datetime) -> None:
         self.pin, self.pin_time = pin, now
@@ -149,11 +166,15 @@ class Sessions:
         self._sessions: dict[int, Session] = {}
 
     def get(self, chat: int) -> Session:
+        self.tidy()
+        session = self._sessions.setdefault(chat, Session())
+        session.used, session.chat = time.monotonic(), chat
+        return session
+
+    def tidy(self) -> None:
+        """Called often, so that nothing stays longer than we say in the privacy notice."""
         now = time.monotonic()
         self._sessions = {c: s for c, s in self._sessions.items() if now - s.used < KEEP_SECONDS}
-        session = self._sessions.setdefault(chat, Session())
-        session.used, session.chat = now, chat
-        return session
 
     def forget(self, chat: int) -> None:
         self._sessions.pop(chat, None)

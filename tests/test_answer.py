@@ -144,27 +144,30 @@ def reply(monkeypatch, stations, asked: Query, found=(), error=None) -> str:
 def test_next_train(monkeypatch, stations):
     found = [journey(23, 70), journey(20, 75), journey(27, 74, rides=2), journey(31, 78)]
     assert reply(monkeypatch, stations, query(), found) == (
-        "🚆 Kanjur Marg → Kalyan Junction\n47 min, direct\nLeave 14:23, reach 15:10\n\n"
-        "🚆 14:23 Central line towards Kalyan Junction\n\n"
-        "Same route, later\n14:31 → 15:18\n\n"
-        "🕒 As per timetable, not live."
+        "🚆 Kanjur Marg → Kalyan\nLeave 2:23 PM, reach 3:10 PM\n47 min · direct\n\n"
+        "🚆 Take the 2:23 Kalyan local\nCentral line\n\n"
+        "Next trains\n2:31 Kalyan local, reach 3:18\n\n"
+        "🕒 From the timetable, not live."
     )
 
 
 def test_marathi_reply_uses_marathi_names(monkeypatch, stations):
     text = reply(monkeypatch, stations, query(language="mr"), [journey(23, 70)])
-    assert text.startswith("🚆 कांजूर मार्ग → कल्याण जंक्शन\n47 मिनिटे, गाडी न बदलता")
-    assert "मध्य मार्ग, दिशा: कल्याण जंक्शन" in text
+    assert text.startswith(
+        "🚆 कांजूर मार्ग → कल्याण जंक्शन\n"
+        "दुपारी 2:23 वाजता निघा,\n3:10 वाजता पोहोचाल\n47 मिनिटे · थेट गाडी\n\n"
+        "🚆 2:23 ची कल्याण जंक्शन लोकल पकडा\nमध्य मार्ग"
+    )
 
 
 def test_long_walks_are_shown(monkeypatch, stations):
     text = reply(monkeypatch, stations, query(), [journey(23, 70, walk_after=14)])
-    assert "Walk 14 min to Kalyan Junction" in text
+    assert "Get off at Kalyan at 3:10\n\n2. 🚶 Walk 14 min to Kalyan station" in text
 
 
 def test_arrival_time_includes_the_walk(monkeypatch, stations):
     late = replace(journey(23, 70, walk_after=14), ends=NOW + timedelta(minutes=84))
-    assert "reach 15:24" in reply(monkeypatch, stations, query(), [late])
+    assert "reach 3:24 PM" in reply(monkeypatch, stations, query(), [late])
 
 
 def test_board_leaves_out_trains_that_end_here(monkeypatch, stations):
@@ -173,8 +176,8 @@ def test_board_leaves_out_trains_that_end_here(monkeypatch, stations):
         for towards in ("Dadar", "Kalwa")
     ]
     text = reply(monkeypatch, stations, query("Dadar", None), found)
-    assert "towards Kalwa" in text
-    assert "towards Dadar" not in text
+    assert "2:05 Kalwa local" in text
+    assert "Dadar local" not in text
 
 
 @pytest.mark.parametrize(
@@ -190,11 +193,12 @@ def test_board_leaves_out_trains_that_end_here(monkeypatch, stations):
     ],
 )
 def test_questions_without_times(monkeypatch, stations, asked, key):
-    assert reply(monkeypatch, stations, asked) == say(key, "en")
+    assert reply(monkeypatch, stations, asked) == plain(say(key, "en"))
 
 
 def test_planner_down(monkeypatch, stations):
-    assert reply(monkeypatch, stations, query(), error=PlannerDown("x")) == say("down", "en")
+    text = reply(monkeypatch, stations, query(), error=PlannerDown("x"))
+    assert text == plain(say("down", "en"))
 
 
 def test_a_time_that_has_passed_means_tomorrow():
@@ -223,31 +227,44 @@ def with_live(monkeypatch, stations, found, statuses: dict, asked=None) -> str:
 
 def test_live_delay_and_platform(monkeypatch, stations):
     text = with_live(monkeypatch, stations, [journey(23, 70)], {23: ("upcoming", 7, "3")})
-    assert "Kalyan Junction, Platform 3\n🔴 7 min late, leaves 14:30" in text
-    assert "estimates from RailRadar" in text
+    assert (
+        "Take the 2:23 Kalyan local\nPlatform 3 · Central line\n🔴 7 min late, leaves 2:30" in text
+    )
+    assert "RailRadar's estimates" in text
 
 
 def test_late_train_that_should_have_left_is_still_offered(monkeypatch, stations):
     found = [journey(-10, 37), journey(23, 70)]
     text = with_live(monkeypatch, stations, found, {-10: ("upcoming", 14, None)})
-    assert "Leave 14:04, reach 14:51" in text
-    assert "13:50 Central line" in text
-    assert "leaves 14:04" in text
+    assert "Leave 2:04 PM, reach 2:51 PM" in text
+    assert "Take the 1:50 Kalyan local" in text
+    assert "leaves 2:04" in text
+
+
+def test_a_board_is_in_the_order_of_the_times_it_shows(monkeypatch, stations):
+    """2:19, 2:30, 2:23 looked mixed up, though the late ones really leave in that order."""
+    found = [Departure((None, "Central line"), "Kalyan", NOW + timedelta(minutes=n), str(n),
+                       "rail:KJMG") for n in (19, 23, 30)]  # fmt: skip
+    live = {19: ("upcoming", 7, "1"), 23: ("upcoming", 8, "1"), 30: ("upcoming", 0, "2")}
+    text = with_live(monkeypatch, stations, found, live, query(destination=None))
+    times = [text.index(time) for time in ("2:19 Kalyan", "2:23 Kalyan", "2:30 Kalyan")]
+    assert times == sorted(times)
+    assert "7 min late (2:26)" in text
 
 
 def test_trains_that_have_gone_are_not_offered(monkeypatch, stations):
     found = [journey(-10, 37), journey(2, 49), journey(23, 70)]
     text = with_live(monkeypatch, stations, found, {2: ("departed", 0, "1")})
-    assert "13:50" not in text
-    assert "14:02" not in text
-    assert "14:23" in text
+    assert "1:50" not in text
+    assert "2:02" not in text
+    assert "Leave 2:23 PM" in text
 
 
 def test_cancelled_trains_are_named_but_not_offered(monkeypatch, stations):
     found = [journey(20, 67), journey(23, 70)]
     text = with_live(monkeypatch, stations, found, {20: ("cancelled", 0, None)})
-    assert "14:20 →" not in text
-    assert "Cancelled: 14:20 Kalyan Junction" in text
+    assert "Leave 2:23 PM" in text and "2:20 →" not in text
+    assert "Cancelled: 2:20 Kalyan" in text
 
 
 def test_trains_without_live_data_are_not_called_live(monkeypatch, stations):
@@ -255,7 +272,7 @@ def test_trains_without_live_data_are_not_called_live(monkeypatch, stations):
     text = with_live(monkeypatch, stations, [journey(23, 70), journey(31, 78)], statuses)
     assert "🟢" not in text
     assert "Platform 5" in text
-    assert text.endswith(say("timetable", "en"))
+    assert text.endswith(plain(say("timetable", "en")))
 
 
 def test_warns_when_a_late_train_may_miss_the_change(monkeypatch, stations):
@@ -276,9 +293,9 @@ def test_warns_when_a_late_train_may_miss_the_change(monkeypatch, stations):
 def test_a_much_faster_trip_with_a_change_is_added(monkeypatch, stations):
     found = [journey(35, 111), journey(14, 90, rides=2), journey(10, 85, rides=2)]
     text = reply(monkeypatch, stations, query(), found)
-    slow, fast = text.index("Leave 14:35, reach 15:51"), text.index("Faster, with a change:")
-    assert slow < text.index("─", slow) < fast < text.index("Leave 14:10, reach 15:25")
-    assert "14:14" not in text
+    assert text.startswith("🚆 Kanjur Marg → Kalyan\nLeave 2:35 PM, reach 3:51 PM\n")
+    assert "🚆 Faster with a change: 1 h 15 min\nLeave 2:10 PM, reach 3:25 PM" in text
+    assert "2:14" not in text
 
 
 def test_a_slightly_faster_trip_is_not_added(monkeypatch, stations):
@@ -303,8 +320,8 @@ def test_a_faster_trip_with_a_change_it_would_miss_is_not_added(monkeypatch, sta
 def test_a_faster_trip_today_beside_a_direct_train_tomorrow(monkeypatch, stations):
     found = [journey(900, 960), journey(30, 90, rides=2)]
     text = reply(monkeypatch, stations, query(), found)
-    assert text.startswith("🚆 Kanjur Marg → Kalyan Junction (tomorrow)")
-    assert "Faster, with a change: (today)\n60 min, 1 change\nLeave 14:30" in text
+    assert text.startswith("🚆 Kanjur Marg → Kalyan\nLeave 5:00 AM tomorrow, reach 6:00 AM")
+    assert "Faster with a change: 60 min\nLeave 2:30 PM today, reach 3:30 PM" in text
 
 
 def test_emojis_only_mark_known_replies():
@@ -315,8 +332,9 @@ def test_a_walk_that_should_have_started_already_is_not_offered(monkeypatch, sta
     late = replace(journey(5, 50), starts=NOW - timedelta(minutes=17), walk_before=22)
     in_time = replace(journey(30, 75), starts=NOW + timedelta(minutes=8), walk_before=22)
     text = reply(monkeypatch, stations, query(), [late, in_time])
-    assert "13:43" not in text
-    assert "Leave 14:08, reach 15:15\n\n🚶 Walk 22 min to Kanjur Marg" in text
+    assert "1:43" not in text
+    assert "Leave 2:08 PM, reach 3:15 PM" in text
+    assert "1. 🚶 Walk 22 min\nto Kanjur Marg station\n\n2. 🚆 Take the 2:30" in text
 
 
 def test_every_name_of_csmt_finds_its_trains_and_its_metro():

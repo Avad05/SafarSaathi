@@ -325,12 +325,12 @@ Answer the questions that could sink the project before writing features.
 - [x] First real answers, ahead of schedule: next trains and trip plans for trains and metro, from the timetable, in 3 languages
 - [x] Trips that mix bus and train or metro (built on 25 December, `app/transit/mixed.py`). For a place that is not a walk from a station, the bot finds the stations a direct bus reaches, asks OTP for the trains between them, and joins the two. It allows 5 minutes between the bus and the train, and offers an auto instead. A direct bus is preferred if it takes about as long. One bus at each end; trips with two buses in a row are not covered
 - [x] "Via Dadar" works. OTP 2.10 fails when asked to pass through a station of a metro line with no fixed times
-- [ ] A fluent speaker checks every Hindi and Marathi reply in `app/replies/render.py`
+- [ ] A fluent speaker checks every Hindi and Marathi reply in `app/replies/render.py`. Nearly all were reworded on 25 December
 - [ ] WhatsApp, by 31 January: webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
 - [ ] Gemini understanding with a few-shot prompt in 3 languages, including Hinglish and Romanised Marathi
 - [x] Sessions, help, polite refusal of off-topic questions
 - [ ] Language menu
-- [ ] First 150 evaluation questions. The scoring script is ready
+- [ ] First 150 evaluation questions (76 so far, 19 of them follow-ups). The scoring script is ready
 - [x] Deal with slow Gemini replies: "typing…" shows until the answer. If Gemini fails, or takes over 3 s (5 s for voice), Groq is asked too, then OpenRouter, and the first answer wins
 - [x] Refuse a place that isn't in the message (`app/understanding/check.py`), whichever AI named it. Another AI is asked, and if none does better, the bot asks for the place. Gemini once invented one for "CSMT to Juhu Beach"
 - [ ] Tune the backups on real voice notes: Groq's Whisper heard "Antheri" in our one computer-spoken clip
@@ -345,10 +345,13 @@ Answer the questions that could sink the project before writing features.
 - [ ] Aliases: feed translations for rail and metro, generated transliterations for 10,279 bus stops, hand-written nicknames for the 150 busiest places (CSMT/VT, Dadar, BKC)
 - [x] Direct buses with live times, by stop name or station, in 3 languages
 - [x] Replies that answer first: at most two options, kept apart, each as simple steps with its later times under it. "Fastest" is said only when trains, metro and direct buses were all compared
+- [x] One layout for every message, made for everyday commuters (built on 25 December, `app/replies/render.py`). The answer comes first: when to leave, when they arrive, the fare. Then numbered steps, each starting with what to do ("Take the 6:08 Borivali AC local"). What matters less, such as the next trains or another way, is in cards below; a long one opens with a tap. Times are "6:05 PM", "शाम 6:05" and "संध्याकाळी 6:05". Lines are kept short enough for a small phone, a delay is always written next to its colour, and an arrow only ever points to a place, never from one time to another
+- [ ] Look at the messages on 2 or 3 of our own phones, one of them small and one with large text. They were only checked in pictures drawn on a laptop. If lines still wrap badly, change `PHONE` in `render.py`
+- [ ] WhatsApp needs its own version of `to_html` in `app/replies/markup.py`: it has bold, italics and quotes, but as far as we know no cards that open with a tap, so leave those out or send them when asked
 - [x] Walking times corrected at Andheri, Dadar and CSMT, where the planner took people the long way round (`otp/interchanges.csv`)
 - [ ] Time those three walks on the spot. Also check Mankhurd: the planner says 28 minutes between the train and metro stations, which are 123 m apart across the highway, and we found no proof of a shorter way
 - [x] "Via Thane", in a question or a follow-up: that way is compared with the fastest one, in one reply. Trains and metro only; for buses the bot says it can't
-- [x] Buttons under each answer: later trips, way back, by bus, by train or metro. They need no Gemini. WhatsApp allows 3 per message, which is the most we show
+- [x] Buttons under each answer, always in the same order: buy ticket, remind me, later times, way back, then other ways to travel. They need no Gemini. There can be 5, but WhatsApp allows 3 per message, so there the rest must go in a list menu
 - [ ] **Correct the bus times** in OTP using the recorded speeds, before the graph is built. Check that 10 peak-hour bus trips take about as long as Google Maps says
 - [x] Metro lines that only have "a train every N minutes" in the data (2A, 2B, 3, 7/9, Navi Mumbai): the bot says "every 7 min". The planner left them off departure lists and made up a train for every minute (`app/transit/metro.py`)
 - [ ] Check those gaps between metro trains at a station or two
@@ -366,6 +369,7 @@ Answer the questions that could sink the project before writing features.
 - [x] Train delays, platforms and cancellations from RailRadar
 - [ ] Note 20 real train arrivals at a station and compare them with RailRadar
 - [ ] Voice notes: download, send to Gemini, echo what was heard ("You asked: …")
+- [x] A place lost while listening: "Kanjurmarg ते दिवा" got a list of all trains from Kanjurmarg. If a voice note about a trip names fewer than two places, what was heard is read once more as text, and the place is added if both readings agree on the rest. It costs one more Gemini request. A destination that the bot doesn't trust is now asked for (built on 25 December)
 - [ ] Record 60 test clips and measure how often the right stop is found
 - [x] Follow-ups using the session ("and by metro?", "after that?", "and back?")
 - [ ] "Anything earlier?" as a follow-up
@@ -376,6 +380,7 @@ Answer the questions that could sink the project before writing features.
 ### Sprint 4: pins, reminders, alerts (15 – 28 Feb)
 
 - [x] Location pin to nearest stops with next departures, ahead of schedule: the nearest train station, metro station and bus stop, one short line for each departure, with only what they have time to reach. A pin also answers "Where are you starting from?", and "here" means the pin for 10 minutes. It is kept in memory only, and Gemini sees just the words "my location"
+- [x] `/location` in the menu asks for their location with one button, "Send my location". On a computer they use 📎 or send a place name (built on 25 December)
 - [x] Essential services nearby: hospitals, police and fire stations, pharmacies, toilets, ATMs and petrol pumps, by a button under the pin's reply or by asking ("nearest police station"). From OpenStreetMap, and always 112 first
 - [x] Each place, station and bus stop near a pin is a button that sends it on Telegram's own map, with a Directions button. Telegram can't draw a route in the chat; a page that opens inside Telegram could, once we have a server with HTTPS
 - [ ] Look for missing services: the map has no police station near Kalyan or in Kanjurmarg. Add them to OpenStreetMap, where they help everyone, then build the list again
@@ -385,7 +390,14 @@ Answer the questions that could sink the project before writing features.
 - [x] Metro service alerts, ahead of schedule (built on 25 December, `app/transit/alerts.py`). "Is metro 3 running?" gets the operators' notices. A trip that needs a closed line or station is planned another way, and says why. Delays and changes are shown above the trip, and reminders check for them too
 - [ ] Check the alerts against the operators' posts on X during a real disruption. There was none in Mumbai's feed on 25 December, so they were only tested with made-up ones. The feed's status page gave 18 December as the last time it fetched Mumbai's posts, so it may miss some. That is why the bot never says "running normally" because it has no notices
 - [ ] Alerts for local trains and buses: we found no feed. Live delays and cancellations come from RailRadar, trip by trip
-- [ ] Privacy notice, "delete my data" command, rate limit per user
+- [x] Privacy, ahead of schedule (built on 25 December, `app/privacy.py`). `/privacy` or "do you store my voice messages?" says what goes to Google, Groq and OpenRouter, and what we keep. `/delete` or "delete my data" removes the last question, the location and all reminders. Both commands work without any AI, and for people who are not testers
+- [x] A limit for each person, ahead of schedule (`app/sessions/limits.py`): 10 questions a minute and 100 a day, set in `.env`. The two commands and the hospital and police button always work. It doesn't protect RailRadar's 500 requests a month: one person could use those up within their daily limit. Gemini's free key allows 500 questions a day for everyone together, and one full evaluation run uses more than 60. When they run out, Groq answers
+- [x] Fares and a "Buy ticket" button, which was only a "could have" (built on 25 December, `app/transit/fares.py`). Train and metro fares come from the timetables; the bus one has none. The button names the official app or WhatsApp chat for each ticket, and the bot never handles money. CSMT to Panvel (₹20, ₹100, AC ₹110) and Panvel to Vashi (₹15, ₹65, AC ₹70) match a 2026 news report
+- [ ] The RailOne link went to the Play Store on a phone that has the app (tried on 25 December). The railways' address opens the app only if the phone has confirmed that the app owns it; otherwise their server sends people to the store. `web/railone/index.html` names the app itself, which a bot's message can't do. Put it on a public address, set `RAILONE` in `app/replies/render.py` to that, then try it on an Android phone and an iPhone, with and without the app, and see which screen opens
+- [x] The price both ways, only in the message behind "Buy ticket" so that trip replies stay short. It is twice the single fare: we found no official price for return tickets, and line 1 has sold them for less
+- [ ] Compare 10 fares with the RailOne app and 5 with each metro's chat. For a trip with a change we show the fare for the usual way between the two stations, and none for a longer way that someone asked to compare
+- [ ] Send "Hi" to the three metro ticket chats and check that they answer: 96700 08889 (line 1), 86526 35500 (lines 2A and 7), 98730 16836 (line 3). They come from news reports that quote the operators. Then look for one for line 2B, the monorail and the Navi Mumbai metro
+- [ ] Before anyone outside the team uses the bot: move to Gemini's paid key, switch on Zero Data Retention at Groq, and then change the privacy notice (`priv_words` in `app/replies/render.py`), which says that Google may keep and use messages. For WhatsApp, also change `deleted_not`, which mentions Telegram
 - [ ] Deploy to the demo server with HTTPS
 
 **Done when:** every row in "must have" and "should have" works on a real phone.

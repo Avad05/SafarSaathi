@@ -115,7 +115,7 @@ def test_the_way_back_starts_after_arriving(chat):
     # The first train shown leaves at 14:00 and arrives at 14:30
     replies, searches = chat(FIRST, said("Thane", "Dadar"), said(mode="metro"), said(time="later"))
     assert searches[1] == ("Thane", "Dadar", "24 14:30", "train", False)
-    assert "after you would arrive, at 14:30" in replies[1]
+    assert "These leave after you arrive at 2:30 PM." in replies[1]
     assert searches[2] == ("Thane", "Dadar", "24 14:30", "metro", False)
     assert searches[3][2] > searches[2][2]
 
@@ -138,7 +138,7 @@ def test_a_new_time_stays_on_the_same_day(chat):
 def test_the_way_back_at_a_given_time(chat):
     replies, searches = chat(FIRST, said("Thane", "Dadar", time="depart_at", value="20:00"))
     assert searches[1][:3] == ("Thane", "Dadar", "24 20:00")
-    assert "after you would arrive" not in replies[1]
+    assert "after you arrive" not in replies[1]
 
 
 def test_repeating_the_unchanged_place_keeps_the_time(chat):
@@ -156,7 +156,7 @@ def test_a_whole_trip_starts_again(chat):
 def test_answering_our_question(chat):
     trip = said(destination="Thane", intent="plan_trip", follow_up=False)
     replies, searches = chat(trip, said("Dadar"))
-    assert replies[0] == say("ask_origin", "en")
+    assert replies[0] == plain(say("ask_origin", "en"))
     assert searches == [("Dadar", "Thane", "24 14:00", "any", False)]
 
 
@@ -170,7 +170,7 @@ def test_by_train_after_a_bus_question(chat):
     replies, searches = chat(
         said("Dadar", "Thane", mode="bus", follow_up=False), said(mode="train"), said(mode="bus")
     )
-    assert replies[0] == replies[2] == say("no_bus", "en")
+    assert replies[0] == replies[2] == plain(say("no_bus", "en"))
     assert searches == [("Dadar", "Thane", "24 14:00", "train", False)]
 
 
@@ -198,7 +198,7 @@ def test_board_then_after_that(chat):
 
 def test_follow_up_with_nothing_before_it(chat):
     replies, _ = chat(said(time="later"))
-    assert replies == [say("ask_origin", "en")]
+    assert replies == [plain(say("ask_origin", "en"))]
 
 
 def test_a_named_train_line_is_not_a_bus(chat):

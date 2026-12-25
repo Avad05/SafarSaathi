@@ -26,7 +26,7 @@ query ($from: PlanLabeledLocationInput!, $to: PlanLabeledLocationInput!,
       legs {
         mode duration headsign
         start { scheduledTime } end { scheduledTime }
-        from { name stop { gtfsId } } to { name }
+        from { name stop { gtfsId } } to { name stop { gtfsId } }
         route { shortName longName }
         trip { tripShortName }
       }
@@ -68,6 +68,7 @@ class Ride:
     number: str | None = None  # train number
     stop: str = ""  # stop ID where we board
     every: int | None = None  # minutes apart, if it has no fixed time
+    get_off: str = ""  # stop ID
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,7 @@ def _journey(node: dict, origin: str, destination: str) -> Journey:
                 datetime.fromisoformat(leg["end"]["scheduledTime"]).astimezone(IST),
                 leg["trip"]["tripShortName"],
                 leg["from"]["stop"]["gtfsId"],
+                get_off=(leg["to"].get("stop") or {}).get("gtfsId", ""),
             )
             for leg in node["legs"]
             if leg["mode"] != "WALK"
@@ -160,7 +162,9 @@ def _stay_on(journey: Journey) -> Journey:
         last = rides[-1] if rides else None
         same = last and (last.line, last.towards) == (ride.line, ride.towards)
         if same and last.destination == ride.origin and not walk and ride.mode != "RAIL":
-            rides[-1] = replace(last, destination=ride.destination, arrives=ride.arrives)
+            rides[-1] = replace(
+                last, destination=ride.destination, arrives=ride.arrives, get_off=ride.get_off
+            )
         else:
             rides.append(ride)
             walks.append(walk)

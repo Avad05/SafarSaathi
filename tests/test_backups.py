@@ -195,6 +195,63 @@ def test_places_in_a_voice_note_are_checked_with_what_was_heard():
     assert who_answers(Service("Gemini", says="Pune"), Service("Groq"), message=voice) == "Groq"
 
 
+HEARD = "पुडजी ट्रेन कांजुरमार्ग ते दिवा गदियाए।"  # a real one, about Diva
+
+
+class Ears:
+    """Loses places when it listens, but reads well."""
+
+    voice_model = "whisper"
+    name = "Gemini"
+
+    def __init__(self, listens, reads=None):
+        self.listens, self.reads, self.asked = listens, reads, []
+
+    async def understand(self, message, context=None):
+        self.asked.append(message)
+        if isinstance(message, Audio):
+            return Query(**ANSWER | {"heard": HEARD} | self.listens)
+        if not self.reads:
+            raise ValueError
+        return Query(**ANSWER | self.reads)
+
+
+BOTH = {"origin": "कांजुरमार्ग", "destination": "दिवा"}
+
+
+@pytest.mark.parametrize(
+    "listens, reads, expected",
+    [
+        (BOTH | {"destination": None}, BOTH, ("कांजुरमार्ग", "दिवा")),
+        (BOTH | {"origin": None}, BOTH, ("कांजुरमार्ग", "दिवा")),
+        # They only named one, or the second reading fails: as it was
+        (BOTH | {"destination": None}, BOTH | {"destination": None}, ("कांजुरमार्ग", None)),
+        (BOTH | {"destination": None}, None, ("कांजुरमार्ग", None)),
+        # They disagree about the place that was heard
+        (BOTH | {"destination": None}, {"origin": None, "destination": "कांजुरमार्ग"}, ("कांजुरमार्ग", None)),
+    ],
+)  # fmt: skip
+def test_a_place_lost_while_listening_is_found_by_reading(listens, reads, expected):
+    ears = Ears(listens, reads)
+    query = asyncio.run(Reader(ears).understand(Audio(b"voice")))
+    assert (query.origin, query.destination) == expected
+    assert query.heard == HEARD and ears.asked[1] == HEARD
+
+
+@pytest.mark.parametrize("listens", [BOTH, {"origin": None, "destination": None, "intent": "help"}])
+def test_a_voice_note_is_read_again_only_if_a_place_is_missing(listens):
+    ears = Ears(listens)
+    asyncio.run(Reader(ears).understand(Audio(b"voice")))
+    assert len(ears.asked) == 1
+
+
+def test_the_bot_asks_for_a_destination_it_does_not_trust():
+    """Without one, the next train would be a list of all trains, as if they had asked for it."""
+    ears = Ears({}, BOTH | {"destination": "Pune"})
+    query = asyncio.run(Reader(ears).understand(HEARD))
+    assert (query.origin, query.destination, query.intent) == ("कांजुरमार्ग", None, "plan_trip")
+
+
 @pytest.mark.parametrize(
     ("place", "message", "expected"),
     [

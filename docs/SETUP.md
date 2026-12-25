@@ -105,6 +105,8 @@ uv run python -m eval.run_eval --clips data/clips --transcribe
 
 Reminders are only sent while the bot is running. If it was off, it says so when it starts again. They are kept, encrypted, in `data/reminders.sqlite`, and a new bot token makes old ones unreadable.
 
+**Privacy.** The bot adds `/location`, `/privacy` and `/delete` to its menu in Telegram each time it starts. One person can ask 10 questions a minute and 100 a day. For a long test, raise `QUESTIONS_A_MINUTE` and `QUESTIONS_A_DAY` in `.env`. If you change what the bot stores or which AI gets the messages, change the privacy notice in `app/replies/render.py` too.
+
 The bot's picture is `docs/brand/bot.png`. Upload it by sending `/setuserpic` to @BotFather.
 
 Add only teammates to `TELEGRAM_TESTERS`: their messages go to Google with the free key.

@@ -7,8 +7,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+from app import privacy
 from app.reminding import BEFORE, Shown, can_remind, first_in_time, nearest, remind
 from app.replies import render
+from app.replies.markup import bold, card
 from app.replies.render import say
 from app.sessions.reminders import reminders
 from app.sessions.store import Session
@@ -18,6 +20,7 @@ from app.stops.services import services
 from app.transit import mixed, otp
 from app.transit.alerts import Alert, alerts, lines_in, station_id
 from app.transit.buses import WALK_MINUTES, Bus, BusStops, NoBusData, buses
+from app.transit.fares import fares
 from app.transit.metro import metro
 from app.transit.mixed import End, Mixed
 from app.transit.otp import IST, Departure, Journey, Ride
@@ -57,9 +60,15 @@ async def answer(
     now = now or datetime.now(IST)
     session = session or Session()
     session.buttons, session.places, session.unset, session.notices = [], [], [], []
+    session.tickets = []
     shown, session.trains = session.trains, []
     waiting = session.missing and session.question.intent == "set_reminder" and query.follow_up
-    if query.intent == "my_reminders" and query.minutes_before is None:
+    if query.intent == "privacy":
+        reply = render.privacy(query.language)
+    elif query.intent == "delete_data":
+        privacy.erase(session)
+        reply = render.deleted(query.language)
+    elif query.intent == "my_reminders" and query.minutes_before is None:
         reply = _my_reminders(query.language, session, now)
     elif query.intent in ("set_reminder", "my_reminders") or waiting:
         reply = await _remind(query, shown, stations, session, now)
@@ -67,7 +76,7 @@ async def answer(
         reply = await _answer(query, stations, session, now)
         if session.chat is not None and can_remind(session.trains):
             session.buttons.append("remind")
-    heard = [say("heard", query.language, text=query.heard)] if query.heard else []
+    heard = [card(say("heard", query.language, text=query.heard))] if query.heard else []
     notices = sorted(dict.fromkeys(session.notices), key=lambda a: a.kind != "closed")
     notices = [render.alert(a, now, query.language, stations) for a in notices[:SHOWN_NOTICES]]
     return "\n\n".join([*heard, *notices, reply])
@@ -105,7 +114,7 @@ async def _remind(
         if waiting:
             session.question = old.model_copy(update={"intent": intent})
         reply = await _answer(query.model_copy(update={"intent": intent}), stations, session, now)
-        session.buttons, session.places = [], []
+        session.buttons, session.places, session.tickets = [], [], []
         if session.missing:  # we asked for a place: go on with the reminder when it comes
             changes = {"intent": "set_reminder", "minutes_before": before}
             session.question = session.question.model_copy(update=changes)
@@ -123,7 +132,7 @@ async def _remind(
         later = {"time": time, "follow_up": False, "intent": "next_arrival"}
         await _answer(kept[0].model_copy(update=later), stations, session, now)
         session.question, session.time_given = kept
-        session.buttons, session.places = [], []
+        session.buttons, session.places, session.tickets = [], [], []
         session.trains = session.trains or trains
     reply, reminder_id = remind(
         session.trains, asked, before, session.chat, language, now, stations
@@ -368,19 +377,18 @@ def _label(name: str, stations: Stations, language: str) -> str:
     return stations.pin.name(language) if name == PIN else name
 
 
-def _access_notes(ends: list[tuple[Place, str]], stations: Stations, language: str) -> list[str]:
-    """Which station we used for a landmark, and how far it is."""
-    return [
-        render.access(
-            None if place.spot.names is YOUR_LOCATION else place.spot.name(language),
-            stations.name(stop, language),
-            stations.road_km(place.spot, stop),
-            _access(place, stop, stations),
-            language,
-        )
-        for place, stop in ends
-        if place.spot
-    ]
+def _reach(place: Place, stop: str, stations: Stations, language: str) -> render.Reach | None:
+    """How they get between a landmark and the station we used for it."""
+    if not place.spot:
+        return None
+    km = stations.road_km(place.spot, stop)
+    return render.Reach(
+        place.spot.name(language),
+        km,
+        _access(place, stop, stations),
+        km <= WALKABLE_KM,
+        place.spot.names is YOUR_LOCATION,
+    )
 
 
 async def _too_near(
@@ -462,6 +470,7 @@ async def _show_mixed(
     session.buttons = ["later", "back", *(["auto"] if auto else [])]
     session.shown_until, session.from_door = trip.starts, True
     await _add_notices(session, list(trip.journey.rides), now)
+    session.tickets = [*fares.to_buy(trip.journey.rides), "bus"]
     train = trip.journey.rides[0]
     late = delay(train, {train: trip.status}) if trip.status else timedelta(0)
     session.trains = [(trip.before, trip.starts) if trip.before else (train, trip.starts - late)]
@@ -545,7 +554,7 @@ async def _buses(
     shown = found[-SHOWN_BUSES:] if arrive_by else found[:SHOWN_BUSES]
     session.shown_until = shown[-1].departs
     session.trains = [(bus, bus.departs - timedelta(minutes=bus.walk_before)) for bus in shown]
-    session.arrives = shown[0].arrives
+    session.arrives, session.tickets = shown[0].arrives, ["bus"]
     if not any(bus.live for bus in shown) and not arrive_by:
         shown += [bus for bus in found if bus.live][:1]  # the one we are surest of
     walk = query.origin == PIN
@@ -568,7 +577,7 @@ def _can_walk_to(bus: Bus, start: datetime) -> bool:
 def _way_back_note(session: Session, now: datetime, language: str) -> str:
     if not session.not_before or session.not_before <= now:
         return ""
-    return "\n\n" + say("way_back", language, t=f"{session.not_before:%H:%M}")
+    return "\n\n" + say("way_back", language, t=bold(render.clock(session.not_before, language)))
 
 
 async def _board(
@@ -590,11 +599,12 @@ async def _board(
     await _add_notices(session, found, now)
     to_station = _access(place, place.stops[0], stations)
     session.trains = [(d, d.departs - to_station) for d in found]
-    notes = _access_notes([(place, place.stops[0])], stations, language)
+    reach = _reach(place, place.stops[0], stations, language)
     station = stations.name(place.stops[0], language)
+    note = render.access(reach, station, language) if reach else ""
+    found.sort(key=lambda d: d.departs)  # late ones too, or the times would look mixed up
     cancelled = [d for d in cancelled if d.departs <= found[-1].departs]
-    board = render.board(station, found, statuses, cancelled, now, stations, language)
-    return "\n\n".join([*notes, board])
+    return render.board(station, found, statuses, cancelled, now, stations, language, note)
 
 
 async def _departures(
@@ -679,7 +689,9 @@ def on_map(code: str, language: str, stations: Stations) -> OnMap | None:
             found = buses.place(where.removeprefix("bus:")) if feed == "bus" else None
         except NoBusData:
             return None
-        return OnMap(found[0], say("kind_bus", language), *found[1:]) if found else None
+        if not found:
+            return None
+        return OnMap(render.bus_stop(found[0]), say("kind_bus", language), *found[1:])
     try:
         lat, lon = map(float, where.split(","))
     except ValueError:
@@ -724,6 +736,7 @@ async def _nearby(
         found = [d for d in found if can_catch(d, status, now + takes)]
         found.sort(key=lambda d: leaves(d, status))
         near.found = _varied(found, lambda d: (d.line, d.towards), SHOWN_NEARBY)
+        near.found.sort(key=lambda d: d.departs)
         await _add_notices(session, near.found, now)
         return near
 
@@ -916,7 +929,7 @@ async def _trip(
         earliest = now + _access(origin, origin.stops[0], stations)
     chosen = choose(found, statuses, earliest, direct_only, arrive_by, onward)
     if landmark and chosen:
-        # The note above the answer names one station, so every option must use it
+        # The way to the station is part of the answer, so every option must use the same one
         ends = _station_names(chosen[0], stations)
         same = [j for j in found if _station_names(j, stations) == ends]
         chosen = choose(same, statuses, earliest, direct_only, arrive_by, onward)
@@ -965,8 +978,8 @@ async def _trip(
     if not chosen:
         return say("no_route", language)
     await _add_notices(session, [ride for j in chosen for ride in j.rides], now)
-    ends = [(origin, chosen[0].origin), (destination, chosen[0].destination)]
-    notes = _access_notes(ends, stations, language)
+    ends = ((origin, chosen[0].origin), (destination, chosen[0].destination))
+    reach = tuple(_reach(place, stop, stations, language) for place, stop in ends)
 
     quicker = faster(found, chosen, statuses, start) if direct_only and not arrive_by else None
     note, via_name, seen = "", None, [chosen]
@@ -985,6 +998,8 @@ async def _trip(
             chosen, via_name = sides[0] + sides[1], name
             seen = sides
     session.buttons = ["later", "back", *session.buttons]
+    shown = [*chosen, quicker] if quicker else chosen
+    session.tickets = list(dict.fromkeys(t for j in shown for t in fares.to_buy(j.rides)))
     # Those we show first, then the rest, because they may ask for one of them by its time
     known = [j for j in found if j.rides[0] not in statuses or not statuses[j.rides[0]].gone]
     session.trains = [
@@ -995,9 +1010,8 @@ async def _trip(
     # "Later" goes on from the way whose last train is sooner, so neither way has a gap
     session.shown_until = min(max(leaves(j.rides[0], statuses) for j in side) for side in seen)
     # Either may be the one they take
-    session.arrives = max(
-        arrives(j, statuses) for j in {chosen[0], *(asked[:1] if via_name else [])}
-    )
+    either = {chosen[0], *(asked[:1] if via_name else [])}
+    session.arrives = max(arrives(j, statuses) + onward(j) for j in either)
     last = max(j.rides[0].departs for j in chosen)
     cancelled = [
         j.rides[0]
@@ -1017,9 +1031,10 @@ async def _trip(
         compare and buses_found is not None,
         quickest_bus(buses_found or [], start, arrives(chosen[0], statuses)) if compare else None,
         via_name,
+        reach,
     )
     reply += _way_back_note(session, now, language)
-    return "\n\n".join([*notes, *([note] if note else []), reply])
+    return f"{note}\n\n{reply}" if note else reply
 
 
 def _starts_elsewhere(journey: Journey, origin: Place) -> bool:

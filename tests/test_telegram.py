@@ -8,7 +8,10 @@ import pytest
 from app.channels import telegram as channel
 from app.channels.telegram import Telegram, TelegramError, handle, poll
 from app.config import settings
-from app.sessions.store import Sessions
+from app.replies.markup import bold, card, to_html
+from app.replies.render import TEXT, say
+from app.sessions.store import Session, Sessions
+from app.stops.landmarks import PIN
 from app.understanding.gemini import Audio
 from app.understanding.schema import Query
 
@@ -124,6 +127,39 @@ def test_a_pin_never_reaches_gemini_or_the_log(monkeypatch, caplog):
     assert gemini.asked == [] and "19.1234" not in caplog.text
 
 
+@pytest.mark.parametrize("asked_before", [False, True])
+def test_the_location_command_asks_with_one_button(monkeypatch, asked_before):
+    calls, sessions, gemini, shared = [], Sessions(), FakeGemini(), []
+
+    def respond(request):
+        calls.append((request.url.path.split("/")[-1], json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    async def fake_answer(query, stations, session, now=None):
+        shared.append((query.intent, query.origin, session.question.destination))
+        return "an answer"
+
+    monkeypatch.setattr("app.orchestrator.answer", fake_answer)
+    telegram = Telegram(TOKEN, httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+    session = sessions.get(TESTER)
+    if asked_before:  # "How do I get to Thane?" "Where are you starting from?"
+        session.question = asyncio.run(gemini.understand("x"))
+        session.ask_for("origin")
+        gemini.asked.clear()
+
+    def send(**content):
+        asyncio.run(handle(message(**content), telegram, gemini, None, sessions))
+
+    send(text="/location@SafarSaathiBot")
+    keyboard = calls[-1][1]["reply_markup"]
+    assert keyboard["keyboard"] == [[{"text": "📍 Send my location", "request_location": True}]]
+    assert keyboard["one_time_keyboard"]
+    send(location={"latitude": 19.1, "longitude": 72.8})
+    trip = ("next_arrival", PIN, "Thane")
+    assert shared == [trip if asked_before else ("nearest_stop", PIN, None)]
+    assert gemini.asked == []
+
+
 def test_strangers_pins_are_not_looked_up(monkeypatch):
     monkeypatch.setattr(channel, "share", None)
     [reply] = ask(FakeGemini(), sender=99, location={"latitude": 19.1, "longitude": 72.8})
@@ -136,8 +172,28 @@ def test_groups_are_ignored():
 
 def test_failure_apologises_without_logging_the_message(caplog):
     [reply] = ask(FakeGemini(ValueError("private words")), text="private words")
-    assert reply.startswith("Sorry")
+    assert reply == to_html(say("failed", "en"))
     assert "private words" not in caplog.text
+
+
+def test_problems_are_explained_in_the_language_of_the_phone():
+    def reply(gemini, **content) -> str:
+        sent, asked = [], message(**content)
+        asked["from"]["language_code"] = "mr"
+        asyncio.run(handle(asked, fake_telegram(sent), gemini, None, Sessions()))
+        return sent[0]
+
+    long = {"file_id": "1", "duration": 61}
+    assert reply(FakeGemini(ValueError()), text="x") == to_html(say("failed", "mr"))
+    assert reply(FakeGemini(), voice=long) == to_html(say("long_voice", "mr", n=60))
+    assert reply(FakeGemini(), sticker={}) == to_html(say("only_these", "mr"))
+
+
+def test_the_welcome_is_in_three_languages():
+    [text] = ask(FakeGemini(), text="/start")
+    for word in ("<b>English</b>", "<b>हिन्दी</b>", "<b>मराठी</b>", "/privacy"):
+        assert word in text
+    assert "\x01" not in text
 
 
 def test_poll_confirms_updates_and_stops_on_a_bad_token(caplog):
@@ -231,9 +287,42 @@ def test_replies_are_formatted_and_have_buttons(chat):
     [(method, sent)] = asyncio.run(send())
     assert method == "sendMessage"
     assert (sent["text"], sent["parse_mode"]) == ("<b>Dadar &amp; Thane</b>", "HTML")
-    assert labels(sent) == [["Later trips", "Way back"], ["By bus"]]
+    assert labels(sent) == [["⏩ Later times", "↩️ Way back"], ["🚌 By bus"]]
     data = sent["reply_markup"]["inline_keyboard"][0][1]["callback_data"]
     assert data == f"{sessions.get(TESTER).reply_id}:back"
+
+
+@pytest.mark.parametrize(
+    "problem, sent", [("can't parse entities: bad tag", 2), ("message is too long", 1)]
+)
+def test_if_telegram_refuses_the_formatting_the_words_still_arrive(caplog, problem, sent):
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content))
+        if "parse_mode" in calls[-1]:
+            body = {"ok": False, "description": f"Bad Request: {problem}"}
+            return httpx.Response(400, json=body)
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    telegram = Telegram(TOKEN, httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+    reply = f"{bold('Dadar & Thane')}\n{card('Next trains')}"
+    asyncio.run(channel.send(telegram, TESTER, (reply, [("Way back", "x:back")])))
+    assert len(calls) == sent
+    if sent == 2:
+        assert calls[1]["text"] == "Dadar & Thane\nNext trains"
+        assert calls[1]["reply_markup"] == calls[0]["reply_markup"]
+    assert "Dadar" not in caplog.text
+
+
+def test_buttons_are_always_in_the_same_place():
+    """Whatever put them there first, so that people find them without reading."""
+    session = Session(buttons=["later", "back", "auto", "bus", "remind"], tickets=["bus"])
+    buttons = [label for label, _ in channel.with_buttons("a trip", session)[1]]
+    names = ("ticket", "remind", "later", "back", "auto", "bus")
+    assert buttons == [say(f"btn_{name}", "en") for name in names]
+    every = {key.removeprefix("btn_") for key in TEXT["en"] if key.startswith("btn_")}
+    assert every - {"cancel", "directions"} == set(channel.BUTTON_ORDER)
 
 
 def test_pressing_a_button_answers_once(chat):

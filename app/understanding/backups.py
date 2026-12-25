@@ -11,7 +11,7 @@ import logging
 import httpx
 
 from app.config import settings
-from app.understanding.check import not_said
+from app.understanding.check import not_said, said
 from app.understanding.gemini import Audio, Gemini
 from app.understanding.prompt import FOLLOW_UP, SYSTEM
 from app.understanding.schema import Query
@@ -29,6 +29,7 @@ DEADLINE_SECONDS = 8
 # Gemini usually answers in about 1 second. After this long, ask the next one too
 PATIENCE_SECONDS = 3
 VOICE_PATIENCE_SECONDS = 5
+TRIPS = ("next_arrival", "plan_trip", "set_reminder")  # these usually name two places
 
 # Whisper copies the spelling it sees here. To be tuned with real recordings
 PLACES = "Andheri, Kanjurmarg, Ghatkopar, Vashi, CSMT, अंधेरी, दादर, ठाणे, चर्चगेट, कुर्ला, पनवेल"
@@ -145,6 +146,34 @@ class Reader:
         self.gemini, self.backups = gemini, backups
 
     async def understand(self, message: str | Audio, context: str | None = None) -> Query:
+        query = await self._first_answer(message, context)
+        lost = query.intent in TRIPS and not (query.origin and query.destination)
+        if isinstance(message, Audio) and lost and query.heard:
+            query = await self._read_again(query, context)
+        return query
+
+    async def _read_again(self, query: Query, context: str | None) -> Query:
+        """Listening and understanding at once, Gemini can write "Kanjurmarg to Diva" and then
+        leave out Diva. Reading its own words as a typed message finds it."""
+        try:
+            async with asyncio.timeout(VOICE_PATIENCE_SECONDS):
+                again = await self._first_answer(query.heard, context)
+        except Exception as error:  # noqa: BLE001, what we have is better than nothing
+            log.warning("Could not read a voice note again (%s)", type(error).__name__)
+            return query
+        found = {}
+        for end in ("origin", "destination"):
+            known, now = getattr(query, end), getattr(again, end)
+            if known and not (now and said(known, now)):
+                return query  # they disagree, so the second may be a guess
+            if now and not known:
+                found[end] = now
+        if not found or again.intent not in TRIPS:
+            return query
+        log.info("Found a missing place by reading a voice note again")
+        return query.model_copy(update=found | {"intent": again.intent})
+
+    async def _first_answer(self, message: str | Audio, context: str | None) -> Query:
         voice = isinstance(message, Audio)
         patience = VOICE_PATIENCE_SECONDS if voice else PATIENCE_SECONDS
         waiting = [("Gemini", self.gemini)]
@@ -169,7 +198,7 @@ class Reader:
                         text = f"{context or ''} {query.heard if voice else message}"
                         if wrong := not_said(query, text):
                             log.warning("%s named a place that nobody said", name)
-                            doubtful = doubtful or query.model_copy(update=dict.fromkeys(wrong))
+                            doubtful = doubtful or _without(query, wrong)
                             continue
                         if name != "Gemini":
                             log.warning("%s answered instead of Gemini", name)
@@ -186,6 +215,14 @@ class Reader:
         finally:
             for task in running:
                 task.cancel()
+
+
+def _without(query: Query, places: list[str]) -> Query:
+    """The bot then asks for them. For the next train it would not ask where to, but show all."""
+    changes = dict.fromkeys(places)
+    if "destination" in places and query.intent == "next_arrival":
+        changes["intent"] = "plan_trip"
+    return query.model_copy(update=changes)
 
 
 def bot_reader() -> Reader:

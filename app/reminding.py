@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timedelta
 
 from app.replies import render
-from app.replies.render import say
+from app.replies.render import clock, say
 from app.sessions.reminders import MOST, Reminder, reminders
 from app.transit.alerts import alerts
 from app.transit.buses import Bus, buses
@@ -59,14 +59,14 @@ def remind(
     what, set_off = chosen
     note = []
     if asked and f"{asked:%H:%M}" != f"{what.departs:%H:%M}":
-        times = {"asked": f"{asked:%H:%M}", "t": f"{what.departs:%H:%M}"}
+        times = {"asked": clock(asked, language), "t": clock(what.departs, language)}
         if abs(what.departs - asked) > FAR_OFF:
             return say("none_then", language, **times), None
         note = [say("nearest_time", language, **times)]
     at = set_off - timedelta(minutes=before)
     if at <= now:
         left = max(0, int((set_off - now).total_seconds() // 60))
-        return say("too_soon", language, t=f"{what.departs:%H:%M}", n=left), None
+        return say("too_soon", language, t=clock(what.departs, language), n=left), None
     if len(reminders.of(chat)) >= MOST:
         return say("too_many", language, n=MOST), None
     reminder = Reminder(

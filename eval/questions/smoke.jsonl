@@ -47,3 +47,11 @@
 {"text": "is BKC metro station open right now", "language": "en", "intent": "service_alert", "origin": ["BKC", "BKC metro station", "BKC metro"], "destination": [null], "mode": "metro"}
 {"text": "aqua line band hai kya aaj", "language": "hi", "intent": "service_alert", "origin": [null], "destination": [null], "mode": "metro"}
 {"text": "दादरहून ठाण्याच्या लोकल उशिरा आहेत का?", "language": "mr", "intent": "service_alert", "origin": ["दादर"], "destination": ["ठाणे"], "mode": "train"}
+{"text": "do you store my voice messages", "language": "en", "intent": "privacy", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "मेरी लोकेशन का आप क्या करते हो?", "language": "hi", "intent": "privacy", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "please remove everything you know about me", "language": "en", "intent": "delete_data", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "माझी सगळी माहिती काढून टाक", "language": "mr", "intent": "delete_data", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "mere saare reminder hata do", "language": "hi", "intent": "my_reminders", "origin": [null], "destination": [null], "mode": "any"}
+{"text": "how much is the metro ticket from Andheri to Ghatkopar", "language": "en", "intent": "plan_trip", "origin": ["Andheri"], "destination": ["Ghatkopar"], "mode": "metro"}
+{"text": "दादर से ठाणे का लोकल का किराया कितना है", "language": "hi", "intent": "plan_trip", "origin": ["दादर"], "destination": ["ठाणे"], "mode": "train"}
+{"text": "कुर्ला ते पनवेल तिकीट किती आहे?", "language": "mr", "intent": "plan_trip", "origin": ["कुर्ला"], "destination": ["पनवेल"], "mode": "any"}

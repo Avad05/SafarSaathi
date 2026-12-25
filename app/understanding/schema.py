@@ -16,6 +16,8 @@ Intent = Literal[
     "set_reminder",
     "my_reminders",
     "service_alert",
+    "privacy",
+    "delete_data",
     "help",
     "out_of_scope",
 ]

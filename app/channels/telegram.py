@@ -15,11 +15,14 @@ from secrets import token_hex
 
 import httpx
 
+from app import privacy
 from app.config import settings
 from app.orchestrator import OnMap, answer, on_map, share
 from app.reminding import due
-from app.replies.markup import to_html
+from app.replies import render
+from app.replies.markup import bold, plain, to_html
 from app.replies.render import directions, say
+from app.sessions.limits import limits
 from app.sessions.reminders import reminders
 from app.sessions.store import Session, Sessions
 from app.stops.landmarks import pin
@@ -38,19 +41,33 @@ LONGEST_VOICE_NOTE = 60  # seconds
 TYPING_SECONDS = 4  # Telegram hides "typing..." after 5
 MAP = "map:"  # how the data of a button for a place starts
 UNSET = "unset:"  # and of one that cancels a reminder
+TICKET = "ticket:"  # and of one that says where to buy tickets
+SEND_LOCATION = "location"  # this one sends their location, so Telegram draws it as a keyboard
+MOST_DATA = 64  # bytes in a button
 REMIND_SECONDS = 10  # how often to look for reminders to send
 BUTTONS_IN_A_ROW = 2  # a third would cut the words off on a phone
+# In twos: what they do next, then other trips, then other ways to go
+BUTTON_ORDER = ("ticket", "remind", "later", "back", "auto", "bus", "train", "services")
+FREE_BUTTONS = ("services",)  # a hospital or the police, however much they have asked already
 Buttons = list[tuple[str, str]]  # label, and what Telegram sends us when it is pressed
 Reply = tuple[str, Buttons]
 
-WELCOME = """👋 Hello! I'm SafarSaathi. Ask me about trains, the metro or buses in Mumbai, typed or by voice.
+WELCOME = f"""👋 {bold("SafarSaathi")}
+🚆 🚇 🚌 Mumbai • मुंबई
 
-नमस्ते! मुंबई की ट्रेन, मेट्रो या बस के बारे में लिखकर या बोलकर पूछें।
+{bold("English")}
+Ask me how to get around by train, metro or bus. Type it, or send a voice note.
+“Dadar to Thane”
 
-नमस्कार! मुंबईतील ट्रेन, मेट्रो किंवा बसबद्दल लिहून किंवा बोलून विचारा.
+{bold("हिन्दी")}
+ट्रेन, मेट्रो या बस से कहीं जाना हो, तो मुझसे पूछें। लिखकर या बोलकर।
+“दादर से ठाणे”
 
-🚆 🚇 🚌
-“Dadar to Thane” • “दादर से ठाणे” • “दादर ते ठाणे”"""
+{bold("मराठी")}
+ट्रेन, मेट्रो किंवा बसने कुठे जायचे असेल, तर मला विचारा. लिहून किंवा बोलून.
+“दादर ते ठाणे”
+
+🔒 /privacy"""
 
 
 class TelegramError(Exception):
@@ -78,7 +95,14 @@ class Telegram:
 
     async def send_text(self, chat_id: int, text: str, buttons: Buttons = ()) -> None:
         extra = {"link_preview_options": {"is_disabled": True}}
-        if buttons:
+        if any(data == SEND_LOCATION for _, data in buttons):
+            keys = [[{"text": label, "request_location": True}] for label, _ in buttons]
+            extra["reply_markup"] = {
+                "keyboard": keys,
+                "resize_keyboard": True,
+                "one_time_keyboard": True,
+            }
+        elif buttons:
             keys = [{"text": label, "callback_data": data} for label, data in buttons]
             # Places have long names, so each gets a row of its own
             alone = (MAP, UNSET)
@@ -87,9 +111,16 @@ class Telegram:
             rows = [keys[i : i + BUTTONS_IN_A_ROW] for i in range(0, len(keys), BUTTONS_IN_A_ROW)]
             rows = places + rows
             extra["reply_markup"] = {"inline_keyboard": rows}
-        await self.call(
-            "sendMessage", chat_id=chat_id, text=to_html(text), parse_mode="HTML", **extra
-        )
+        try:
+            await self.call(
+                "sendMessage", chat_id=chat_id, text=to_html(text), parse_mode="HTML", **extra
+            )
+        except TelegramError as error:
+            if "can't parse entities" not in str(error):
+                raise
+            # Without bold and cards is better than no answer
+            log.error("Telegram refused the formatting of a message")
+            await self.call("sendMessage", chat_id=chat_id, text=plain(text), **extra)
 
     async def send_map(self, chat_id: int, place: OnMap, language: str) -> None:
         """Telegram's own map, with the place marked. It can't draw a route, so there is a button."""
@@ -137,10 +168,17 @@ async def typing(telegram: Telegram, chat: int):
 def with_buttons(text: str, session: Session) -> Reply:
     session.reply_id = token_hex(4)
     language = session.question.language if session.question else "en"
+    ticket = f"{TICKET}{language}:{'+'.join(session.tickets)}"
+    if len(ticket.encode()) > MOST_DATA:  # leave out the prices, which are in the reply too
+        names = dict.fromkeys(one.split(".")[0] for one in session.tickets)
+        ticket = f"{TICKET}{language}:{'+'.join(names)}"
+    data = {name: f"{session.reply_id}:{name}" for name in session.buttons}
+    if session.tickets:
+        data["ticket"] = ticket
     return text, [
         *((label, f"{MAP}{language}:{code}") for label, code in session.places),
         *((label, f"{UNSET}{language}:{one}") for label, one in session.unset),
-        *((say(f"btn_{name}", language), f"{session.reply_id}:{name}") for name in session.buttons),
+        *((say(f"btn_{name}", language), data[name]) for name in BUTTON_ORDER if name in data),
     ]
 
 
@@ -149,7 +187,7 @@ async def reply_and_buttons(query: Query, stations: Stations, session: Session) 
 
 
 def spoken(message: dict, session: Session) -> str:
-    """A pin has no words: the language of this chat, or else of their phone."""
+    """For a pin or a command, which have no words: the language of this chat, or their phone."""
     if session.question:
         return session.question.language
     phone = message["from"].get("language_code", "en")[:2]
@@ -163,18 +201,34 @@ async def reply_to(
     if text and text.startswith("/start"):
         sessions.forget(chat)
         return WELCOME
+    wish = privacy.wish(text) if text else None
+    if wish:  # for everyone, and without sending it to Gemini
+        what, language = wish
+        session = sessions.get(chat)
+        language = language or spoken(message, session)
+        if what == "privacy":
+            return render.privacy(language)
+        async with typing(telegram, chat), session.lock:  # a question before it may set a reminder
+            privacy.erase(session)
+        return render.deleted(language)
     location = message.get("location")
     if not text and not voice and not location:
-        return "I can read text, voice notes and location pins."
+        return say("only_these", spoken(message, sessions.get(chat)))
 
     # Google may use what we send with the free key, so only our own team's messages may go there
     sender = message["from"]["id"]
     if sender not in settings.telegram_tester_ids:
         return f"This bot is still being tested. Your Telegram ID is {sender}."
-    if voice and voice["duration"] > LONGEST_VOICE_NOTE:
-        return f"Please keep voice notes under {LONGEST_VOICE_NOTE} seconds."
-
     session = sessions.get(chat)
+    if text and text.split()[0].split("@")[0].lower() == "/location":  # needs no Gemini
+        async with session.lock:
+            language = spoken(message, session)
+            session.ask_where(language, datetime.now(IST))
+        return say("share_tap", language), [(say("send_location", language), SEND_LOCATION)]
+    if voice and voice["duration"] > LONGEST_VOICE_NOTE:
+        return say("long_voice", spoken(message, session), n=LONGEST_VOICE_NOTE)
+    if limit := limits.reached(sender):
+        return say(limit, spoken(message, session), n=settings.questions_a_day)
     async with typing(telegram, chat), session.lock:  # wait for the question before it
         if location:
             # Never sent to Gemini, logged or saved
@@ -193,17 +247,18 @@ async def handle(
 ) -> None:
     if message["chat"]["type"] != "private":
         return
+    chat = message["chat"]["id"]
     try:
         reply = await reply_to(message, telegram, reader, stations, sessions)
     except Exception as error:  # noqa: BLE001, one bad message must not stop the bot
-        reply = failed(error)
-    await send(telegram, message["chat"]["id"], reply)
+        reply = failed(error, spoken(message, sessions.get(chat)))
+    await send(telegram, chat, reply)
 
 
-def failed(error: Exception) -> str:
+def failed(error: Exception, language: str) -> str:
     # The type only: the details can hold the user's words
     log.error("Could not answer a message: %s", type(error).__name__)
-    return "Sorry, that didn't work. Please try again."
+    return say("failed", language)
 
 
 async def send(telegram: Telegram, chat: int, reply: str | Reply) -> None:
@@ -225,6 +280,9 @@ async def handle_press(
     if press.get("data", "").startswith(MAP):
         await show_map(press, telegram, stations)
         return
+    if press.get("data", "").startswith(TICKET):
+        await show_tickets(press, telegram)
+        return
     if press.get("data", "").startswith(UNSET):
         await cancel_reminder(press, telegram)
         return
@@ -233,23 +291,28 @@ async def handle_press(
     async with session.lock:
         fresh = reply_id == session.reply_id and button in session.buttons
         language = session.question.language if session.question else "en"
+        limit = limits.reached(chat) if fresh and button not in FREE_BUTTONS else None
         try:
             # Telegram shows the button as busy until it gets this
             note = {} if fresh else {"text": say("old_button", language)}
+            if limit:
+                note = {"text": plain(say(limit, language, n=settings.questions_a_day))}
             await telegram.call("answerCallbackQuery", callback_query_id=press["id"], **note)
+            if limit:
+                return  # the buttons stay, to be pressed later
             # No reply_markup takes the buttons away, so nothing is asked twice
             await telegram.call(
                 "editMessageReplyMarkup", chat_id=chat, message_id=message["message_id"]
             )
         except TelegramError as error:
             log.warning("%s", error)  # the answer matters more
-        if not fresh:
+        if limit or not fresh:
             return
         async with typing(telegram, chat):
             try:
                 reply = await reply_and_buttons(session.press(button), stations, session)
             except Exception as error:  # noqa: BLE001, one bad press must not stop the bot
-                reply = failed(error)
+                reply = failed(error, language)
     await send(telegram, chat, reply)
 
 
@@ -265,6 +328,18 @@ async def show_map(press: dict, telegram: Telegram, stations: Stations) -> None:
             await telegram.send_map(press["message"]["chat"]["id"], place, language)
     except TelegramError as error:
         log.error("Could not show a map: %s", error)
+
+
+async def show_tickets(press: dict, telegram: Telegram) -> None:
+    """The buttons stay, because they may still want the later trips."""
+    language, _, sellers = press["data"].removeprefix(TICKET).partition(":")
+    language = language if language in ("en", "hi", "mr") else "en"
+    try:
+        await telegram.call("answerCallbackQuery", callback_query_id=press["id"])
+    except TelegramError as error:
+        log.warning("%s", error)  # the answer matters more
+    text = render.tickets(sellers.split("+"), language)
+    await send(telegram, press["message"]["chat"]["id"], text)
 
 
 async def cancel_reminder(press: dict, telegram: Telegram) -> None:
@@ -294,6 +369,8 @@ async def cancel_reminder(press: dict, telegram: Telegram) -> None:
 
 async def send_reminders(telegram: Telegram, now: datetime) -> None:
     for reminder, text in await due(now):
+        if reminder.id not in {one.id for one in reminders.of(reminder.chat)}:
+            continue  # deleted while we looked for delays
         try:
             await telegram.send_text(reminder.chat, text)
         except TelegramError as error:
@@ -312,6 +389,20 @@ async def keep_reminding(telegram: Telegram) -> None:
         await asyncio.sleep(REMIND_SECONDS)
 
 
+async def set_menu(telegram: Telegram) -> None:
+    """The commands Telegram shows next to the message box, in the language of each phone."""
+    for language in ("en", "hi", "mr"):
+        commands = [
+            {"command": name, "description": say(f"menu_{name}", language)}
+            for name in ("location", "privacy", "delete")
+        ]
+        extra = {} if language == "en" else {"language_code": language}  # English for the rest
+        try:
+            await telegram.call("setMyCommands", commands=commands, **extra)
+        except TelegramError as error:
+            log.warning("%s", error)
+
+
 async def tell_team(telegram: Telegram, text: str) -> None:
     for chat in settings.telegram_tester_ids:
         try:
@@ -324,6 +415,8 @@ async def poll(telegram: Telegram, reader: Reader, stations: Stations) -> None:
     offset, running, sessions = 0, set(), Sessions()
     loaded = version()
     while True:
+        sessions.tidy()
+        limits.tidy()
         try:
             updates = await telegram.call(
                 "getUpdates",
@@ -374,6 +467,7 @@ async def main() -> None:
             log.info("Running as @%s. Press Ctrl+C to stop", bot["username"])
             if not settings.telegram_tester_ids:
                 log.warning("TELEGRAM_TESTERS is empty, so nobody's questions will be answered")
+            await set_menu(telegram)
             reader = bot_reader()
             names = [backup.name for backup in reader.backups]
             log.info("Backups for Gemini: %s", ", ".join(names) or "none")

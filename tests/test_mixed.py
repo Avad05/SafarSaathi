@@ -111,6 +111,10 @@ def trains(monkeypatch):
     return table, live, asked
 
 
+def one_line(text: str) -> str:
+    return " ".join(plain(text).split())
+
+
 def find(buses, start=NOW, back=False, arrive_by=False):
     ends = End({}, HOME), End({"rail:CCG": 0})
     ends = ends[::-1] if back else ends
@@ -215,13 +219,13 @@ def test_the_reply_goes_step_by_step(chat, trains):
     trains[0]["rail:KJ"] = [(ride(30, 70),)]
     text = chat(question(), Buses({"rail:KJ": [bus(10, 20, live=True, before=5, after=4)]}))
     assert text == (
-        "🚌🚆 Powai → Churchgate\n1 h 5 min, 1 change\nLeave 14:05, reach 15:10\n\n"
-        "🚶 Walk 5 min to Powai Lake\n\n"
-        "🚌 14:10 Powai Lake 🟢 live\nBus 602 towards Kanjur Depot\n"
-        "Get off at Kanjur Stop, about 14:20\n\n"
-        "🚶 Walk 4 min to 🚆 Kanjur Marg\n\n"
-        "🚆 14:30 Kanjur Marg\nCentral line towards Churchgate\nGet off at Churchgate, 15:10\n\n"
-        + say("mixed_note", "en")
+        "🚌🚆 Powai → Churchgate\nLeave 2:05 PM, reach 3:10 PM\n1 h 5 min · 1 change\n\n"
+        "1. 🚶 Walk 5 min\nto Powai Lake bus stop\n\n"
+        "2. 🚌 Take bus 602 at 2:10\nTowards Kanjur Depot\n🟢 Live time\n"
+        "Get off at Kanjur Stop at about 2:20\n\n"
+        "3. 🚶 Walk 4 min\nto Kanjur Marg station\n\n"
+        "4. 🚆 Take the 2:30 Churchgate local\nCentral line\nGet off at Churchgate at 3:10\n\n"
+        + plain(say("near_live", "en"))
     )
     assert chat.session.buttons == ["later", "back", "auto"]
 
@@ -229,10 +233,12 @@ def test_the_reply_goes_step_by_step(chat, trains):
 def test_an_auto_is_mentioned_only_if_it_saves_time(chat, trains):
     trains[0]["rail:KJ"] = [(ride(35, 60),), (ride(50, 85),)]
     buses = Buses({"rail:KJ": [bus(30, 40)]})
-    assert "you reach at about 15:00" in chat(question(), buses)
+    assert "you reach at about 3:00 PM" in chat(question(), buses)
     text = chat("auto", buses)
     assert "🚌" not in text
-    assert "Leave 14:35, reach 15:00" in text
+    # They set off for the station in time for the 14:35
+    assert "1. 🛺 Take an auto or taxi" in text and "Take the 2:35 Churchgate local" in text
+    assert "reach 3:00 PM" in text
 
 
 def test_a_much_slower_bus_is_not_the_answer(chat, trains):
@@ -244,8 +250,8 @@ def test_a_much_slower_bus_is_not_the_answer(chat, trains):
 def test_later_trips_start_after_the_bus_shown(chat, trains):
     trains[0]["rail:KJ"] = [(ride(30, 70),), (ride(60, 100),)]
     buses = Buses({"rail:KJ": [bus(10, 20), bus(40, 50)]})
-    assert "Leave 14:10, reach 15:10" in chat(question(), buses)
-    assert "Leave 14:40, reach 15:40" in chat("later", buses)
+    assert "Leave 2:10 PM, reach 3:10 PM" in chat(question(), buses)
+    assert "Leave 2:40 PM, reach 3:40 PM" in chat("later", buses)
 
 
 def test_a_direct_bus_is_better_unless_it_is_much_slower(chat, trains):
@@ -266,11 +272,13 @@ def test_a_place_known_only_as_a_bus_stop(chat, trains):
     assert "Gorai → Churchgate" in chat(question("Gorai"), buses)
     # Asked for a bus, they should know why there is a train in the answer
     text = chat(question("Gorai", mode="bus"), buses)
-    assert text.startswith(say("no_direct_short", "en"))
+    assert text.startswith(plain(say("no_direct_short", "en")))
 
 
 @pytest.mark.parametrize("language", TEXT)
 def test_every_language(chat, trains, language):
     trains[0]["rail:KJ"] = [(ride(30, 70),)]
     text = chat(question(language=language), Buses({"rail:KJ": [bus(10, 20)]}))
-    assert "14:10" in text and say("mixed_note", language) in text
+    # Nothing here is live, and it says so for the bus too
+    assert "2:10" in text and one_line(say("timetable", language)) in one_line(text)
+    assert one_line(say("bus_unsure", language)) in one_line(text)

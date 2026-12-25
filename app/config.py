@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     whatsapp_phone_number_id: str = ""
     whatsapp_verify_token: str = ""
 
+    # For one person. Groq's free plan allows 10 a minute and 100 a day for everyone together
+    questions_a_minute: int = 10
+    questions_a_day: int = 100
+
     auto_update: bool = True  # look for new timetables by itself, about once a day
 
     otp_url: str = "http://localhost:8080/otp/gtfs/v1"

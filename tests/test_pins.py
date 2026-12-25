@@ -138,10 +138,10 @@ def said(origin=None, destination=None, **changes) -> Query:
 def test_a_pin_shows_what_they_can_still_catch_each_way(chat):
     text = chat(HERE)
     # Dadar is 1.4 km by road, 20 minutes on foot: the 14:18 and 14:19 are gone by then
-    assert text.startswith("📍 Near you\n\n🚆 Dadar, 20 min walk\n14:30 → CSMT")
-    assert "14:18" not in text and "14:19" not in text
+    assert text.startswith("📍 Near you\n\n🚆 Dadar · 20 min walk\n2:30 → CSMT")
+    assert "2:18" not in text and "2:19" not in text
     assert "Saki" not in text  # 5.6 km away
-    assert text.endswith(say("where_to", "en"))
+    assert text.endswith(plain(say("where_to", "en")))
 
 
 def test_buses_near_a_pin(chat):
@@ -150,8 +150,8 @@ def test_buses_near_a_pin(chat):
 
     buses = Buses([bus(2, "10"), bus(6, "11"), bus(9, "11")], {"Tilak Road": 0.3})
     text = chat(HERE, buses)
-    assert "🚌 Tilak Road, 4 min walk\n14:06 → Kurla, Bus 11 🟢 live" in text
-    assert "Bus 10" not in text and "14:09" not in text
+    assert "🚌 Tilak Road · 4 min walk\n2:06 Bus 11 · 🟢 live\n→ Kurla" in text
+    assert "Bus 10" not in text and "2:09" not in text
 
 
 def test_a_pin_still_works_without_bus_data(chat):
@@ -159,7 +159,7 @@ def test_a_pin_still_works_without_bus_data(chat):
 
 
 def test_a_pin_far_from_everything(chat):
-    assert chat(pin(18.52, 73.85)) == say("nothing_near", "en")
+    assert chat(pin(18.52, 73.85)) == plain(say("nothing_near", "en"))
 
 
 def test_planner_down(chat, monkeypatch):
@@ -167,26 +167,27 @@ def test_planner_down(chat, monkeypatch):
         raise otp.PlannerDown
 
     monkeypatch.setattr(otp, "departures", down)
-    assert f"20 min walk\n{say('down', 'en')}" in chat(HERE)
+    assert f"20 min walk\n{plain(say('down', 'en'))}" in chat(HERE)
 
 
 def test_a_place_after_the_pin_is_where_they_are_going(chat):
     chat(HERE)
     text = chat(said(None, "Thane", follow_up=True))
-    assert text.startswith("📍 The location you sent is about 1.5 km from Dadar")
-    assert "Leave 14:30, reach 15:00" in text
+    # On foot to the station, for the 14:30
+    assert text.startswith("🚆 Your location → Thane\nLeave 2:10 PM, reach 3:00 PM\n50 min\n\n")
+    assert "1. 🚶 Walk 20 min to Dadar station\n\n2. 🚆 Take the 2:30" in text
 
 
 def test_a_pin_answers_where_are_you_starting_from(chat):
-    assert chat(said(None, "Thane", language="hi")) == say("ask_origin", "hi")
-    assert "14:30 बजे निकलें" in chat(HERE, language="hi")
+    assert chat(said(None, "Thane", language="hi")) == plain(say("ask_origin", "hi"))
+    assert "दोपहर 2:10 बजे निकलें" in chat(HERE, language="hi")
     assert chat.session.question.destination == "Thane"
 
 
 def test_here_means_the_pin_until_it_is_old(chat):
-    assert chat(said("here", "Thane")) == say("ask_origin", "en")
-    assert "Leave 14:30" in chat(HERE)
-    assert "Leave 14:30" in chat(said(None, "Thane"))
+    assert chat(said("here", "Thane")) == plain(say("ask_origin", "en"))
+    assert "Leave 2:10 PM" in chat(HERE)
+    assert "Leave 2:10 PM" in chat(said(None, "Thane"))
     late = NOW + timedelta(minutes=11)
     assert chat(said("यहाँ", "Dadar"), now=late).startswith("📍 Where are you")
 
@@ -199,19 +200,19 @@ def test_the_way_back_to_the_pin(chat):
 
 
 def test_nearest_metro_waits_for_the_pin_and_then_shows_only_the_metro(chat):
-    assert chat(said(intent="nearest_stop", mode="metro")) == say("share", "en")
+    assert chat(said(intent="nearest_stop", mode="metro")) == plain(say("share", "en"))
     text = chat(HERE)
-    assert "🚇 Saki" in text and "Dadar" not in text.split(say("timetable", "en"))[0]
+    assert "🚇 Saki" in text and "Dadar" not in text.split(plain(say("timetable", "en")))[0]
 
 
 def test_nearest_stop_does_not_use_the_last_trip(chat):
     chat(said("Dadar", "Thane"))
-    assert chat(said(intent="nearest_stop")) == say("share", "en")
+    assert chat(said(intent="nearest_stop")) == plain(say("share", "en"))
 
 
 def test_near_a_station_by_name(chat):
     text = chat(said(None, "Dadar", intent="nearest_stop"))
-    assert text.startswith("📍 Near Dadar\n\n🚆 Dadar\n14:05 → Thane")
+    assert text.startswith("📍 Near Dadar\n\n🚆 Dadar\n2:05 → Thane")
 
 
 def test_the_context_for_gemini_has_no_coordinates(chat):
@@ -233,7 +234,7 @@ def test_a_late_train_shows_when_it_will_leave(chat, monkeypatch):
         return {t: Status("upcoming", "", 6, "2") for t in trains if t.towards == "CSMT"}
 
     monkeypatch.setattr(orchestrator.railradar, "statuses", statuses)
-    assert "14:36 → CSMT 🔴 6 min late" in chat(HERE)
+    assert "2:30 → CSMT · 🔴 6 min late (2:36)" in chat(HERE)
 
 
 @pytest.fixture
@@ -259,23 +260,23 @@ def test_the_services_button(chat, mapped):
     chat(HERE)
     assert chat.session.buttons == ["services"]
     text = chat(chat.session.press("services"))
-    assert say("emergency", "en") in text
+    assert plain(say("emergency", "en")) in text
     assert labels(chat) == [
         "🏥 150 m · City Hospital",
         "🏥 3 km · emergency ward · Big Hospital",
         "👮 1.5 km · Police station",
     ]
     # The trip they were asked about goes on
-    assert "Leave 14:30" in chat(said(None, "Thane", follow_up=True))
+    assert "Leave 2:10 PM" in chat(said(None, "Thane", follow_up=True))
     assert chat.session.places == []
 
 
 def test_asking_for_a_service_waits_for_the_place(chat, mapped):
     text = chat(said(intent="nearest_stop", service="hospital", language="hi"))
-    assert text == f"{say('emergency', 'hi')}\n\n{say('share', 'hi')}"
+    assert text == plain(f"{say('emergency', 'hi')}\n\n{say('share', 'hi')}")
     text = chat(HERE, language="hi")
-    assert "बड़ा अस्पताल" in labels(chat)[2] and "14:30" not in text
-    assert "Leave 14:30" in chat(said(None, "Thane", follow_up=True))
+    assert "बड़ा अस्पताल" in labels(chat)[2] and "2:30" not in text
+    assert "Leave 2:10 PM" in chat(said(None, "Thane", follow_up=True))
 
 
 def test_the_place_can_be_typed_instead(chat, mapped):
@@ -286,7 +287,7 @@ def test_the_place_can_be_typed_instead(chat, mapped):
 
 def test_no_service_around_still_gives_112(chat, mapped):
     text = chat(said("Dadar", intent="nearest_stop", service="toilet"))
-    assert "112" in text and say("no_service", "en") in text
+    assert "112" in text and plain(say("no_service", "en")) in text
 
 
 def test_the_link_does_not_hold_their_location(mapped):
@@ -299,7 +300,11 @@ def test_the_link_does_not_hold_their_location(mapped):
 
 @pytest.mark.parametrize(
     "delay, shown",
-    [(0, "14:30 → CSMT 🟢 on time"), (6, "14:36 → CSMT 🔴 6 min late"), (-4, "🟡 4 min early")],
+    [
+        (0, "2:30 → CSMT · 🟢 On time"),
+        (6, "2:30 → CSMT · 🔴 6 min late (2:36)"),
+        (-4, "2:30 → CSMT · 🟡 4 min early (2:26)"),
+    ],
 )
 def test_live_trains_say_so_in_words(chat, monkeypatch, delay, shown):
     async def statuses(trains, now):

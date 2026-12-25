@@ -136,7 +136,7 @@ AT_BKC = ({"routeId": "l3"}, {"routeId": "l3", "stopId": "bkc"})
 def test_a_closed_line(feed):
     feed(entity())
     assert ask(route="3") == (
-        f"{CLOSED}\n“Service suspended due to a <snag>.”\nTheir post, via reclaim.city"
+        f"{CLOSED}\nService suspended due to a <snag>.\nTheir post · via reclaim.city"
     )
     assert "Metro line 1" in ask(route="1") and CLOSED not in ask(route="1")
 
@@ -144,16 +144,16 @@ def test_a_closed_line(feed):
 def test_nothing_announced_is_not_called_normal(feed):
     feed()
     text = ask()
-    assert text.startswith(say("no_alerts_all", "en"))
+    assert text.startswith(plain(say("no_alerts_all", "en")))
     assert "I may not get every notice" in text and "normal" not in text
 
 
 @pytest.mark.parametrize("broken", [{"age": 3600}, {"status": 500}])
 def test_an_old_or_broken_feed_is_not_no_alerts(feed, broken):
     feed(entity(), **broken)
-    assert ask().startswith(say("alerts_down", "en"))
+    assert ask().startswith(plain(say("alerts_down", "en")))
     # A trip goes on without it
-    assert "Metro line 3" in ask("bkc", "worli", "next_arrival")
+    assert "Take the 2:10 metro\nLine 3" in ask("bkc", "worli", "next_arrival")
 
 
 def test_one_unreadable_alert_does_not_hide_the_others(feed):
@@ -164,8 +164,8 @@ def test_one_unreadable_alert_does_not_hide_the_others(feed):
 def test_a_trip_goes_round_a_closed_line(feed):
     feed(entity())
     text = ask("bkc", "worli", "plan_trip", mode="any")
-    assert text.startswith(f"{CLOSED}\nTheir post, via reclaim.city\n\n")
-    assert "14:15" in text and "14:10" not in text
+    assert text.startswith(f"{CLOSED}\nTheir post · via reclaim.city\n\n")
+    assert "2:15" in text and "2:10" not in text
     assert ("any", ("metro:l3",)) in feed.asked
 
 
@@ -173,7 +173,7 @@ def test_if_the_metro_they_asked_for_is_closed_it_offers_a_train(feed):
     both = entity(about=({"routeId": "l3"}, {"routeId": "l1"}))
     feed(both)
     text = ask("bkc", "worli", "next_arrival")
-    assert "not running" in text and "🚆 14:30 Central line" in text
+    assert "not running" in text and "🚆 Take the 2:30 worli local\nCentral line" in text
 
 
 def test_no_extra_requests_without_a_closure(feed):
@@ -185,34 +185,36 @@ def test_no_extra_requests_without_a_closure(feed):
 def test_delays_are_a_warning_only(feed):
     feed(entity("SIGNIFICANT_DELAYS"))
     text = ask("bkc", "worli", "next_arrival")
-    assert "🔴 Metro line 3: delays\n“Service suspended" in text and "14:10" in text
+    assert "🔴 Metro line 3: delays\nService suspended" in text and "2:10" in text
 
 
 def test_one_closed_station_is_not_a_closed_line(feed):
     """The line is listed too, which must not be read as all of it."""
     feed(entity(about=AT_BKC))
     assert "⛔ Metro line 3: bkc closed" in ask()
-    assert "14:10" not in ask("bkc", "worli", "next_arrival")
+    assert "2:10" not in ask("bkc", "worli", "next_arrival")
     feed(entity(about=({"routeId": "l3"}, {"routeId": "l3", "stopId": "airport"})))
     text = ask("bkc", "worli", "next_arrival")
-    assert "airport closed" in text and "14:10" in text
+    assert "airport closed" in text and "2:10" in text
 
 
 def test_the_end_of_the_trip_can_be_closed(feed):
     feed(entity(about=({"stopId": "worli", "routeId": "l3"},)))
-    assert "14:10" not in ask("bkc", "worli", "next_arrival")
+    assert "2:10" not in ask("bkc", "worli", "next_arrival")
 
 
 def test_asking_about_one_station(feed):
     feed(entity(about=AT_BKC))
     assert "bkc closed" in ask("bkc")
-    assert say("no_alerts", "en", x="saki") in ask("saki")
+    assert plain(say("no_alerts", "en", x="saki")) in ask("saki")
 
 
 def test_a_closure_on_another_day(feed):
     feed(entity(start=1440, end=1560))
-    assert f"(from {at(1440):%d/%m}, 14:00)" in ask()
+    assert "Metro line 3: not running (from 2:00 PM tomorrow)" in " ".join(ask().split())
     assert "not running" not in ask("bkc", "worli", "next_arrival")
+    feed(entity(start=3 * 1440, end=3 * 1440 + 60))
+    assert f"(from {at(3 * 1440):%d/%m}, 2:00 PM)" in ask()
 
 
 def test_impact_comes_before_when_it_was_posted(feed):
@@ -223,7 +225,7 @@ def test_impact_comes_before_when_it_was_posted(feed):
 
 def test_what_is_over_is_not_shown(feed):
     feed(entity(start=-120, end=-60))
-    assert ask().startswith(say("no_alerts_all", "en"))
+    assert ask().startswith(plain(say("no_alerts_all", "en")))
 
 
 def test_the_all_clear(feed):
@@ -246,7 +248,7 @@ def test_the_whole_operator(feed):
 def test_a_station_board(feed):
     feed(entity())
     text = ask("bkc", intent="next_arrival")
-    assert CLOSED in text and "14:09" in text and "14:05" not in text
+    assert CLOSED in text and "2:09" in text and "2:05" not in text
 
 
 def test_only_links_to_x_are_kept(feed):
@@ -257,33 +259,33 @@ def test_only_links_to_x_are_kept(feed):
 
 def test_trains_and_buses_have_no_notices(feed):
     feed(entity())
-    assert ask(mode="train") == say("ask_trip", "en")
-    assert ask("सेंट्रल लाइन", mode="train", language="hi") == say("ask_trip", "hi")
+    assert ask(mode="train") == plain(say("ask_trip", "en"))
+    assert ask("सेंट्रल लाइन", mode="train", language="hi") == plain(say("ask_trip", "hi"))
     text = ask(mode="any")
-    assert CLOSED in text and say("ask_trip", "en") in text
+    assert CLOSED in text and plain(say("ask_trip", "en")) in text
 
 
 def test_is_my_train_late(feed):
     feed()
-    assert "14:10" in ask("bkc", "worli", mode="any")
+    assert "2:10" in ask("bkc", "worli", mode="any")
     session = Session()
     ask("bkc", "worli", "next_arrival", session)
     text = ask(session=session, follow_up=True, mode="any")
-    assert "14:10" in text and say("no_notices_short", "en") in text
+    assert "2:10" in text and plain(say("no_notices_short", "en")) in text
 
 
 @pytest.mark.parametrize("language", TEXT)
 @pytest.mark.parametrize("effect", ["NO_SERVICE", "SIGNIFICANT_DELAYS", "DETOUR", "NO_EFFECT", "?"])
 def test_every_language(feed, language, effect):
     feed(entity(effect))
-    assert "“Service suspended" in ask(language=language)
+    assert "\nService suspended" in ask(language=language)
     feed()
     assert "3" in ask(language=language, route="3")
 
 
 def test_a_line_without_notices(feed):
     feed()
-    assert ask(route="Navi Mumbai Metro") == say("no_source", "en", x="Navi Mumbai Metro")
+    assert ask(route="Navi Mumbai Metro") == plain(say("no_source", "en", x="Navi Mumbai Metro"))
 
 
 @pytest.mark.parametrize(

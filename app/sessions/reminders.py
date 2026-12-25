@@ -1,6 +1,6 @@
 """Reminders waiting to be sent, in data/reminders.sqlite.
 
-This is the only thing we save about anyone. Who it is for and which train it is are encrypted, and
+This is the only thing we write to disk about anyone. Who it is for and which train it is are encrypted, and
 the row is deleted once the reminder is sent or cancelled. The key comes from the bot's token in
 .env, so the file alone tells nobody anything. A new token makes old reminders unreadable.
 """
@@ -105,6 +105,11 @@ class Reminders:
         db, _ = self._db()
         with db:
             db.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,))
+
+    def forget(self, chat: int) -> None:
+        """All of theirs."""
+        for reminder in self.of(chat):
+            self.remove(reminder.id)
 
     def _read(self, rows) -> list[Reminder]:
         _, box = self._db()

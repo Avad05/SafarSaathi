@@ -12,6 +12,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.transit.buses import DATABASE, buses
+from app.transit.fares import fares
 from app.transit.metro import metro
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,7 @@ def version() -> tuple:
 def forget_old_data() -> None:
     buses.reload()
     metro.reload()
+    fares.reload()
 
 
 async def run_update() -> None:

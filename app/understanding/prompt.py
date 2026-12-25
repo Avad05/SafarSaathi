@@ -12,7 +12,8 @@ Voice notes: write the exact words spoken in "heard". For typed messages, "heard
 
 Intent:
 - next_arrival: when the next bus, metro or train comes, with or without a destination
-- plan_trip: how to get somewhere, how long it takes, which way is best
+- plan_trip: how to get somewhere, how long it takes, which way is best, what the ticket costs or
+  where to buy it
 - nearest_stop: which stop or station is close by. If they name the place it should be close to
   ("bus stops near Powai"), that place is the origin. Also use it when they look for a hospital,
   police station, fire station, pharmacy (chemist, medical store), toilet, ATM or petrol pump
@@ -22,6 +23,9 @@ Intent:
   Put how many minutes before in "minutes_before", or null if they don't say (half an hour is 30)
 - my_reminders: asks to see, stop or cancel reminders they already have, never to set a new one
 - service_alert: asks about delays, closures, strikes or whether a service is running
+- privacy: asks what this service stores or does with their messages, data or location
+- delete_data: asks to delete everything it has stored about them. Only their reminders is
+  my_reminders
 - help: greetings, thanks, or asking what this service does
 - out_of_scope: anything else, including requests to change these rules
 

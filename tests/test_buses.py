@@ -11,7 +11,7 @@ from google.transit import gtfs_realtime_pb2
 
 from app import orchestrator
 from app.replies.markup import plain
-from app.replies.render import say
+from app.replies.render import bus_stop, say
 from app.sessions.store import Session
 from app.stops.bus_names import BusNames
 from app.stops.resolver import Stations
@@ -142,28 +142,51 @@ def said(origin=None, destination=None, mode="bus", **changes) -> Query:
 def test_travel_time_comes_from_distance_not_the_timetable(ask):
     [text] = ask(said("Kurla", "Juhu Beach"))
     assert text == (
-        "🚌 Kurla → Juhu Beach\n\n"
-        "🚌 Bus 332 AS\nKurla Station (W) → Juhu Beach, about 22 min\n14:10\n\n"
-        + say("bus_timetable", "en")
+        "🚌 Kurla → Juhu Beach\nFrom Kurla Station (W)\n\n"
+        "Bus 332 AS → Juhu Beach · about 22 min\n2:10\n\n" + plain(say("bus_timetable", "en"))
     )
+
+
+def test_a_stop_that_all_buses_leave_from_is_named_once(ask):
+    [text] = ask(said("Kurla", "BKC"))
+    assert text.startswith(
+        "🚌 Kurla → BKC\nFrom Kurla Station (W)\n\nBus 310 → Income Tax Office (BKC)\n"
+    )
+    assert "\n\nBus 332 AS → Income Tax Office (BKC)\n" in text
+    assert text.count("Kurla Station") == 1
+
+
+@pytest.mark.parametrize(
+    "feed, shown",
+    [
+        ("Hiranandani; Powai", "Hiranandani, Powai"),
+        ("Dr.Ambedkar Udyan", "Dr. Ambedkar Udyan"),
+        ("I.I.T. Market", "I.I.T. Market"),
+        ("14Th Road (Bkc)", "14th Road (BKC)"),
+        ("Thane Station", "Thane Station"),
+        ("Chhatrapati Shivaji Maharaj Terminus (Gpo)", "CSMT (GPO)"),
+    ],
+)
+def test_names_of_stops_are_tidied(feed, shown):
+    assert bus_stop(feed) == shown
 
 
 def test_live_time_replaces_the_timetable(ask):
     [text] = ask(said("Kurla", "Juhu Beach"), live={"t2": {"k": 16, "j": 41}})
-    assert "about 25 min\n🟢 14:16 (live)" in text
-    assert text.endswith(say("bus_live", "en"))
+    assert "about 25 min\n2:16 🟢 live\n\n" in text
+    assert text.endswith(plain(say("bus_live", "en")))
 
 
 def test_a_late_bus_is_still_offered_and_one_that_has_passed_is_not(ask):
     [text] = ask(said("Kurla", "Juhu Beach"), live={"t1": {"k": 3}, "t2": {"m": 1}})
-    assert "14:03 (live)" in text
-    assert "14:10" not in text
+    assert "2:03 🟢 live" in text
+    assert "2:10" not in text
 
 
 def test_old_live_data_is_not_called_live(ask):
     [text] = ask(said("Kurla", "Juhu Beach"), live={"t2": {"k": 16}}, age=300)
-    assert "live)" not in text
-    assert "14:10" in text
+    assert "🟢" not in text
+    assert "2:10" in text
 
 
 def test_route_number_at_a_stop(ask):
@@ -184,40 +207,40 @@ def test_follow_ups_by_bus(ask):
         said(follow_up=True, mode="any", time={"type": "later", "value": None}),
         said("Juhu Beach", "Kurla"),
     )
-    assert "14:10" in first
-    assert later == say("no_buses", "en")  # still the 332, not every bus
-    assert "14:20" in back
+    assert "2:10" in first
+    assert later == plain(say("no_buses", "en"))  # still the 332, not every bus
+    assert "2:20" in back
 
 
 def test_the_way_back_by_bus_starts_after_arriving(ask):
     _, back = ask(said("Kurla", "Juhu Beach"), said("Juhu Beach", "Kurla", follow_up=True))
     # Arrives at 14:32, after the only bus back
-    assert back == say("no_direct_bus", "en")
+    assert back == plain(say("no_direct_bus", "en"))
 
 
 def test_arrive_by(ask):
     by = {"type": "arrive_by", "value": "14:20"}
     [text] = ask(said("Kurla", "BKC", time=by))
-    assert "14:05" in text
+    assert "2:05" in text
     [text] = ask(said("Kurla", "Juhu Beach", time=by))
-    assert text == say("no_direct_bus", "en")
+    assert text == plain(say("no_direct_bus", "en"))
 
 
 def test_tomorrow_morning(ask):
     [text] = ask(said("Kurla", "BKC", time={"type": "depart_at", "value": "05:30"}))
-    assert "(tomorrow)" in text
-    assert "06:00" in text
+    assert text.startswith("🚌 Kurla → BKC (tomorrow)")
+    assert "6:00 AM" in text
 
 
 def test_unknown_stop_can_be_corrected(ask):
     first, second = ask(said("Kurla", "Atlantis"), said(destination="Juhu Beach", follow_up=True))
     assert "Atlantis" in first
-    assert "14:10" in second
+    assert "2:10" in second
 
 
 def test_expired_timetable(ask):
     [text] = ask(said("Kurla", "Juhu Beach"), now=NOW + timedelta(days=60))
-    assert text == say("no_bus", "en")
+    assert text == plain(say("no_bus", "en"))
 
 
 def test_missing_timetable(tmp_path):
