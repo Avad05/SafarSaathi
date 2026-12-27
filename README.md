@@ -22,7 +22,8 @@ SafarSaathi is a chat assistant for Mumbai's public transport, built as a final-
 - **Plan a trip** by train, metro and bus, with a change where that is faster: "Dadar to Versova"
 - **Next departures** from a station or bus stop: "next train from Kanjurmarg to Kalyan"
 - **Where the bus is now:** "where is bus 332?", or a button that shows the bus moving on Telegram's own map
-- **Plan a day out:** name up to six places, and it picks the shortest order and plans every ride between them
+- **Famous places:** "what can I see near Colaba in half a day?" lists places that are open then, by type if you like: beaches, temples, museums, markets, or somewhere for children
+- **Plan a day out:** name up to six places, or let it pick them, and it finds the best order, plans every ride between them and says if one is closed
 - **Live information** where it exists: bus times and positions, and delays, platforms and cancellations for many local trains. Every reply says what is live and what is only from the timetable. No metro in Mumbai shares where its trains are, so the bot says so and uses the timetable
 - **Follow-ups** such as "after that?", "and back?" or "via Thane", or the buttons under each reply
 - **What is near you:** stations, bus stops, hospitals, police stations, pharmacies and more, from a shared location or `/location`

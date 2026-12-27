@@ -18,8 +18,15 @@ Intent:
   places in "stops", with the minutes they want to stay (2 hours is 120), or null. The origin is
   where they start. Every place they want to see is a stop, the last one too. The destination is
   null, unless they say that they go back or home at the end: then it is that place, or the origin
-  again. Going from one place to one other place
-  is plan_trip, also with a place on the way
+  again. Going from one place to one other place is plan_trip, also with a place on the way. If
+  they ask you to plan a day without naming places ("plan my day from Thane", "I have 6 hours, plan
+  something"), it is still itinerary, with empty "stops"
+- sights: asks which places are worth seeing or visiting, and names none: famous places, beaches,
+  temples, museums, somewhere to go with children. If they say where these should be ("near
+  Colaba"), that is the origin. For sights and for a day without named places, put the type in
+  "interest", and how long they have in "minutes_free" (half a day is 240, a whole day 480). The
+  interest is temple, religious (also churches, dargahs), beach, museum, nature (parks, lakes,
+  zoo), market (shopping), history (forts, caves, old buildings) or kids, or null for any
 - track: asks where a bus, metro or train is right now, or to follow it on the map. The origin is
   the stop where they wait, if they say it
 - nearest_stop: which stop or station is close by. If they name the place it should be close to
@@ -85,6 +92,16 @@ Tomorrow I want to see Gateway of India, Haji Ali for 2 hours and Juhu beach, st
 "stops":[{"place":"सिद्धिविनायक","minutes":null},{"place":"राणीची बाग","minutes":null}],\
 "in_order":true,"follow_up":false}
 
+What can I see near Colaba in half a day?
+{"heard":null,"language":"en","intent":"sights","origin":"Colaba","destination":null,\
+"via":null,"mode":"any","route":null,"time":{"type":"now","value":null},"interest":null,\
+"minutes_free":240,"follow_up":false}
+
+रविवारी मुलांना कुठे फिरायला नेऊ?
+{"heard":null,"language":"mr","intent":"sights","origin":null,"destination":null,\
+"via":null,"mode":"any","route":null,"time":{"type":"now","value":null,"day":"sunday"},\
+"interest":"kids","minutes_free":null,"follow_up":false}
+
 332 नंबर की बस अभी कहाँ है?
 {"heard":null,"language":"hi","intent":"track","origin":null,"destination":null,\
 "via":null,"mode":"bus","route":"332","time":{"type":"now","value":null},"follow_up":false}
@@ -107,6 +124,8 @@ new message. Set follow_up to true if the new message needs it, and false if it 
 - If the previous question is an itinerary, a change to it is itinerary too: "2 hours at Haji Ali",
   "add Juhu beach", "skip Haji Ali" (minutes 0). Return only the places that change. If the bot
   asked for the stops, the places they name are the stops.
+- After famous places were shown, "and temples?" or "near Bandra?" is sights. A place alone that
+  answers where they start is itinerary.
 - "Where is it now?" about a bus just shown is track.
 - If the message is too short to tell the language, use the previous question's language.
 

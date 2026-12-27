@@ -49,7 +49,7 @@ SEND_LOCATION = "location"  # this one sends their location, so Telegram draws i
 REMIND_SECONDS = 10  # how often to look for reminders to send
 BUTTONS_IN_A_ROW = 2  # a third would cut the words off on a phone
 # After the tickets: what they do next, then other trips, then other ways to go
-BUTTON_ORDER = ("remind", "later", "back", "auto", "bus", "train", "services")
+BUTTON_ORDER = ("day", "remind", "later", "back", "auto", "bus", "train", "services")
 FREE_BUTTONS = ("services",)  # a hospital or the police, however much they have asked already
 # Label, and what Telegram sends us when it is pressed, or a link that it opens
 Buttons = list[tuple[str, str]]

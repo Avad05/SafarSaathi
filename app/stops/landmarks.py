@@ -146,6 +146,10 @@ class Landmarks:
             sorted(self._exact.get(key, []), key=lambda s: key not in normalise(s.names["en"]))
         )
 
+    def has(self, name: str) -> bool:
+        """Whether any place has this very name, even if we can't tell which one they mean."""
+        return normalise(name) in self._exact
+
     def at(self, lat: float, lon: float) -> Spot | None:
         """The place that is exactly here."""
         spots = (spot for same in self._exact.values() for spot in same)

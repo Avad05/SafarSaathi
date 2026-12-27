@@ -17,13 +17,13 @@ from app.sessions.store import Session
 from app.stops.landmarks import PIN, YOUR_LOCATION, Spot, is_here
 from app.stops.resolver import FARTHEST_KM, FEEDS, Place, Stations
 from app.stops.services import services
+from app.stops.sights import Sight
 from app.transit import mixed, otp
 from app.transit.alerts import Alert, alerts, lines_in, station_id
 from app.transit.buses import WALK_MINUTES, Bus, BusStops, NoBusData, buses
 from app.transit.day import (
     MOST_STOPS,
     ROAD,
-    STAY,
     WALKABLE_KM,
     Leg,
     Plan,
@@ -39,7 +39,7 @@ from app.transit.metro import metro
 from app.transit.mixed import End, Mixed
 from app.transit.otp import IST, Departure, Journey, Ride
 from app.transit.railradar import LOOK_AHEAD, LOOK_BACK, Status, railradar
-from app.understanding.schema import Query, When
+from app.understanding.schema import Query, Visit, When
 
 SHOWN = 3
 VIA_COUNT = 12  # when trains are late, the first few may all miss their change
@@ -50,9 +50,20 @@ SHOWN_ON_BOARD = 6
 SHOWN_BUSES = 6
 SHOWN_LIVE = 2  # buses with a button to follow them
 SHOWN_EACH_WAY = 3  # buses of one route, when they ask where it is
-BY_BOAT = {"Elephanta Caves", "Global Pagoda", "Essel World"}  # or a long way round by road
+BY_BOAT = {
+    "Elephanta Caves",
+    "Global Pagoda",
+    "Global Vipassana Pagoda",
+    "Essel World",
+}  # or a long way round by road
 THE_CITY = {"mumbai", "bombay", "मुंबई", "मुम्बई"}
 DAY_STARTS = 9  # if they name a day without a time
+EVENING = 19  # from here on, places to see are for tomorrow
+DAY_ENDS = 21
+SHOWN_SIGHTS = 5
+SIGHTS_IN_A_DAY = 4  # when we pick them
+SHORT_WAIT = timedelta(minutes=15)  # in front of a closed door
+FREE_TIME = timedelta(hours=8)  # when they ask us to plan a day
 WEEK = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 SHOWN_NEARBY = 3  # from each station
 SHOWN_NEARBY_BUSES = 3  # from each stop
@@ -82,7 +93,8 @@ async def answer(
     shown, session.trains = session.trains, []
     waiting = session.missing and session.question.intent == "set_reminder" and query.follow_up
     # A place alone can be the answer to what we asked about their day out
-    day = session.missing and session.question.intent == "itinerary" and query.follow_up
+    asked = session.question.intent if session.missing and query.follow_up else None
+    looking = query.intent == "sights" or (asked == "sights" and query.intent != "itinerary")
     if query.intent == "privacy":
         reply = render.privacy(query.language)
     elif query.intent == "delete_data":
@@ -92,7 +104,9 @@ async def answer(
         reply = _my_reminders(query.language, session, now)
     elif query.intent in ("set_reminder", "my_reminders") or waiting:
         reply = await _remind(query, shown, stations, session, now)
-    elif query.intent == "itinerary" or day:
+    elif looking:
+        reply = _suggest(query, stations, session, now)
+    elif query.intent == "itinerary" or asked == "itinerary":
         reply = await _plan_day(query, stations, session, now)
     elif query.intent == "track":
         reply = await _track(query, shown, stations, session, now)
@@ -195,30 +209,40 @@ def _served(spot: Spot, stations: Stations) -> bool:
 async def _plan_day(query: Query, stations: Stations, session: Session, now: datetime) -> str:
     """Several places in one outing, one after another."""
     language = query.language
-    if (query.origin or "").strip().lower() in THE_CITY:  # "plan my day in Mumbai"
-        query = query.model_copy(update={"origin": None})
-    query = session.add_day(_with_pin_names(query), now)
+    query = session.add_day(_with_pin_names(_without_the_city(query)), now)
     near_pin = session.is_near_pin(now)
     if near_pin:
         stations = stations.with_pin(session.pin)
-    visits = [visit for visit in query.stops if visit.minutes != 0]
-    if not visits:
-        session.ask_for("stops")
-        return say("ask_stops", language, n=MOST_STOPS)
     if not query.origin and near_pin:
         query = session.question = session.plan = query.model_copy(update={"origin": PIN})
+    visits = [visit for visit in query.stops if visit.minutes != 0]
+    picked = not visits
+    if picked:
+        start = _place(query.origin, stations) if query.origin else None
+        if not start:
+            return _suggest(query, stations, session, now)
+        free = _free_time(query) or FREE_TIME
+        found, time = _open_sights(query, None, start.spot, free, SIGHTS_IN_A_DAY, stations, now)
+        visits = [Visit(place=s.spot.name(language)) for s in found if _served(s.spot, stations)]
+        if not visits:
+            session.ask_for("stops")
+            return say("ask_stops", language, n=MOST_STOPS)
+        query = query.model_copy(update={"stops": visits, "time": time})
+        session.question = session.plan = query
     if not query.origin or (query.origin == PIN and not near_pin):
         session.ask_for("origin")
         return say("ask_origin", language)
 
     def named(name: str) -> Stop | None:
-        found = _place(name, stations)
+        sight = stations.sight(name)
+        found = Stop(name, sight.spot) if sight else _place(name, stations)
         if not found:
             return None
+        sight = sight or stations.sight(found.spot.names["en"])
         # The map has no Hindi or Marathi name for some places, but they may have used one
         theirs = language != "en" and language not in found.spot.names and not name.isascii()
         shown = name if theirs else render.place_name(found.spot, language)
-        return replace(found, name=shown, asked=name)
+        return replace(found, name=shown, asked=name, sight=sight)
 
     start = named(query.origin)
     if not start:
@@ -231,6 +255,8 @@ async def _plan_day(query: Query, stations: Stations, session: Session, now: dat
         stop = named(visit.place)
         if stop and not _served(stop.spot, stations):
             too_far.append(stop.name)
+        elif stop and stop.sight and stop.sight in [other.sight for other in stops]:
+            continue  # one place by two names
         elif stop:
             stay = timedelta(minutes=visit.minutes) if visit.minutes else None
             stops.append(replace(stop, stay=stay))
@@ -243,9 +269,6 @@ async def _plan_day(query: Query, stations: Stations, session: Session, now: dat
         return f"{say(key, language, x=', '.join(names))}\n\n{ask}"
     stops, left_out = stops[:MOST_STOPS], [stop.name for stop in stops[MOST_STOPS:]]
     guessed = next((stop.name for stop in stops if not stop.stay), "")
-    order = stops if query.in_order else best_order(start, stops, end)
-    plan = Plan([], 0, order != stops, guessed, unknown, left_out, too_far)
-
     until = start_time(query.time, now) if query.time.type == "arrive_by" else None
     if until and until.date() == now.date():
         when = now
@@ -253,20 +276,144 @@ async def _plan_day(query: Query, stations: Stations, session: Session, now: dat
         when = until.replace(hour=DAY_STARTS, minute=0)
     else:
         when = max(now, start_time(query.time, now))
+    order = stops if query.in_order else best_order(start, stops, end, when)
+    plan = Plan(
+        [],
+        chose_order=order != stops,
+        for_hours=order != stops and order != best_order(start, stops, end),
+        picked=picked,
+        guessed_stay=guessed,
+        unknown=unknown,
+        left_out=left_out,
+        too_far=too_far,
+    )
     here = start
     for stop in [*order, *([end] if end else [])]:
         way = await _way(here, stop, when, stations, session, now)
-        plan.legs.append(Leg(here, stop, way, stop is not end))
+        opening = ()
+        if stop.sight and stop is not end:
+            opening = stop.sight.visit(way.arrives, stop.stays)
+            wait = opening[0] - way.arrives
+            if wait > SHORT_WAIT:  # leave later instead
+                way = await _way(here, stop, when + wait, stations, session, now)
+                opening = max(opening[0], way.arrives), *opening[1:]
+        leg = Leg(here, stop, way, stop is not end, *opening)
+        plan.legs.append(leg)
         plan.fare += sum(ticket.price for ticket in fares.tickets(way.rides))
-        when, here = way.arrives + (stop.stay or STAY), stop
-    done = when if plan.legs[-1].visit else plan.legs[-1].way.arrives
-    if until and done > until:
+        when, here = leg.done, stop
+    if until and when > until:
         plan.too_late_for = until
     session.legs = [
         (render.leg_label(number, leg, language), render.leg_code(leg))
         for number, leg in enumerate(plan.legs, 1)
     ]
     return render.plan(plan, now, stations, language)
+
+
+def _without_the_city(query: Query) -> Query:
+    """ "Plan my day in Mumbai" says nothing about where."""
+    ends = {end: getattr(query, end) for end in ("origin", "destination")}
+    changes = {end: None for end, name in ends.items() if (name or "").strip().lower() in THE_CITY}
+    return query.model_copy(update=changes)
+
+
+def _free_time(query: Query) -> timedelta | None:
+    """How long they have. The AI may count half a day as 12 hours, and a whole one as 24."""
+    if not query.minutes_free:
+        return None
+    if query.minutes_free >= 24 * 60:
+        return FREE_TIME
+    return timedelta(minutes=query.minutes_free) if query.minutes_free < 12 * 60 else FREE_TIME / 2
+
+
+def _open_sights(
+    query: Query,
+    near: Spot | None,
+    start: Spot | None,
+    free: timedelta | None,
+    most: int,
+    stations: Stations,
+    now: datetime,
+) -> tuple[list[Sight], When]:
+    """Famous places they can visit then, and when that is: tomorrow if it is late now."""
+
+    def find(begins: datetime) -> list[Sight]:
+        ends = begins + free if free else max(at(begins, DAY_ENDS), begins + timedelta(hours=2))
+        return stations.sights.suggest(
+            begins, until or ends, query.interest, near, most, served, free, start
+        )
+
+    def at(day: datetime, hour: int) -> datetime:
+        return day.replace(hour=hour, minute=0, second=0, microsecond=0)
+
+    def served(spot: Spot) -> bool:
+        return _served(spot, stations)
+
+    until = None
+    if not stations.sights:
+        return [], query.time
+    if query.time.type == "arrive_by":
+        until = start_time(query.time, now)
+        begins = max(now, at(until, DAY_STARTS))
+        return find(begins), query.time
+    if query.time.type == "depart_at" or query.time.day not in (None, "today"):
+        return find(max(now, start_time(query.time, now))), query.time
+    begins = max(now, at(now, DAY_STARTS))
+    found = find(begins) if now.hour < EVENING or query.time.day else []
+    if not found and not query.time.day:
+        begins = at(now + timedelta(days=1), DAY_STARTS)
+        found = find(begins)
+    if begins == now:
+        return found, query.time
+    day = "today" if begins.date() == now.date() else "tomorrow"
+    return found, When(type="depart_at", value=f"{begins:%H:%M}", day=day)
+
+
+def _suggest(query: Query, stations: Stations, session: Session, now: datetime) -> str:
+    """Famous places to choose from. With where they start, we can plan the day."""
+    language = query.language
+    query = session.look(_with_pin_names(_without_the_city(query)), now)
+    near_pin = session.is_near_pin(now)
+    if near_pin:
+        stations = stations.with_pin(session.pin)
+    if query.origin == PIN and not near_pin:
+        session.ask_for("origin")
+        return say("share", language)
+    near = _place(query.origin, stations) if query.origin else None
+    if query.origin and not near:
+        session.ask_for("origin")
+        return say("unknown", language, name=query.origin)
+    free = _free_time(query)
+    spot = near.spot if near else None
+    found, time = _open_sights(query, spot, None, free, SHOWN_SIGHTS, stations, now)
+    if not found:
+        session.looking = query
+        return say("no_sights", language)
+    # What they say next is about a day with these places
+    can_go = [_served(sight.spot, stations) for sight in found]
+    names = [sight.spot.name(language) for sight, can in zip(found, can_go, strict=True) if can]
+    changes = {"intent": "itinerary", "stops": [Visit(place=name) for name in names]}
+    day = query.model_copy(update={**changes, "origin": PIN if near_pin else None, "time": time})
+    session.plan = session.start(day, now)
+    if names and near_pin:
+        session.buttons = ["day"]
+    elif names:
+        session.ask_for("origin")
+    title = near.name if near else None
+    if spot:
+        title = "" if spot.names is YOUR_LOCATION else render.place_name(spot, language)
+    shown = [
+        render.Idea(
+            sight,
+            road_km(spot, sight.spot) if spot else None,
+            can,
+            sight.spot.names["en"] in BY_BOAT,
+        )
+        for sight, can in zip(found, can_go, strict=True)
+    ]
+    when = max(now, start_time(time, now))
+    asks = bool(session.missing)
+    return render.ideas(title, query.interest, shown, when, now, asks, language)
 
 
 async def _way(
@@ -333,6 +480,8 @@ def _name_at(lat: float, lon: float, stations: Stations) -> str | None:
     for stop, where in stations.where.items():
         if same(where):
             return stations.names[stop]["en"]
+    if stations.sights and (sight := stations.sights.at(lat, lon)):
+        return sight.spot.names["en"]
     if spot := stations.landmarks.at(lat, lon):
         return spot.names["en"]
     try:

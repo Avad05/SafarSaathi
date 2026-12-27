@@ -14,9 +14,10 @@ from app.sessions.reminders import Leaving, Reminder
 from app.stops.landmarks import Spot
 from app.stops.resolver import Stations
 from app.stops.services import Service
+from app.stops.sights import Sight
 from app.transit.alerts import Alert
 from app.transit.buses import Bus, Sighting
-from app.transit.day import STAY, Leg, Plan, Way
+from app.transit.day import Leg, Plan, Way
 from app.transit.fares import Ticket, fares
 from app.transit.mixed import Mixed
 from app.transit.otp import Departure, Journey, Ride
@@ -221,13 +222,41 @@ TEXT = {
         "plan_stay": "stay {t}",
         "plan_fare": "₹{p} for trains and metro",
         "plan_order": "I chose the order with the least travel.",
-        "plan_hour": "Where you gave no time, I counted 1 hour. To change it, say “2 hours at {x}”.",
-        "plan_open": "Please check opening times. I don't know them.",
+        "plan_hour": "Where you gave no time, I guessed how long you will stay. To change it, say “2 hours at {x}”.",
+        "plan_order_open": "I chose an order in which the places are open.",
+        "plan_picked": "I picked these places. To change them, say “skip {x}”, or name a place to add.",
         "plan_tap": "Tap a place for the full steps.",
         "plan_late": "This plan ends after {t}. Leave out a place, or stay for less time.",
         "plan_most": "I can plan {n} places at a time, so I left out: {x}.",
         "plan_unknown": "I couldn't find: {x}. It is not in the plan.",
         "plan_far": "I can't plan the way to: {x}. I know no station or bus stop near it.",
+        "sights": "{w} in Mumbai",
+        "sights_near": "{w} near {x}",
+        "sights_near_you": "{w} near you",
+        "sights_any": "Places to see",
+        "sights_beach": "Beaches and seafronts",
+        "sights_temple": "Temples",
+        "sights_religious": "Religious places",
+        "sights_museum": "Museums and galleries",
+        "sights_nature": "Parks and nature",
+        "sights_market": "Markets",
+        "sights_history": "Historic places",
+        "sights_kids": "Places for children",
+        "sight_hours": "{a} to {b}",
+        "sight_always": "Open all day",
+        "sight_stay": "About {t}",
+        "sight_free": "Free entry",
+        "sight_away": "{d} away",
+        "sight_ferry": "Only by ferry, so I can't plan the way",
+        "sight_far": "No station or bus stop near it",
+        "sight_check": "Please check opening times and tickets first: {x}.",
+        "sight_closed": "Closed on {d}",
+        "sight_shut": "Reported closed for now",
+        "sight_opens": "Opens at {t}",
+        "sight_closes": "Closes at {t}",
+        "no_sights": "**I found no famous place that is open then.**\nTry another day, or another part of Mumbai.",
+        "sights_start": "**Shall I plan the trip?**\nSend me where you start from: a place, or your location with 📎.",
+        "btn_day": "🗺️ Plan this trip",
         "ask_stops": "**Which places do you want to visit?**\nSend up to {n}, such as “Gateway of India, Haji Ali and Juhu Beach”.",
         "btn_later": "⏩ Later times",
         "btn_back": "↩️ Way back",
@@ -270,7 +299,7 @@ TEXT = {
         "long_voice": "**That voice note is too long.**\nPlease keep it under {n} seconds.",
         "not_yet": "**I can't do that yet.**\nI can tell you train, metro and bus times.",
         "off_topic": "**I can only help with public transport in Mumbai.**\nAsk me something like “Dadar to Thane”.",
-        "help": "**Here is what I can do**\n\n🚆 **Plan a trip**\n“Dadar to Thane”\n\n🕒 **Next train, metro or bus**\n“next bus from Powai”\n\n🚌 **Where the bus is now**\n“where is bus 332”\n\n🗺️ **Plan a day out**\n“plan a day: Gateway of India, Haji Ali and Juhu Beach”\n\n📍 **What is near you**\nSend your location with 📎\n\n⏰ **Reminder**\n“remind me 10 minutes before”\n\n🎟️ **Fare**\n“Andheri to Ghatkopar ticket price”\n\n⚠️ **Metro closures**\n“is the metro running?”\n\nType it, or send a voice note.",
+        "help": "**Here is what I can do**\n\n🚆 **Plan a trip**\n“Dadar to Thane”\n\n🕒 **Next train, metro or bus**\n“next bus from Powai”\n\n🚌 **Where the bus is now**\n“where is bus 332”\n\n🗺️ **Plan a day out**\n“plan a day: Gateway of India, Haji Ali and Juhu Beach”\n\n🏛️ **Places to see**\n“what can I see near Colaba?”\n\n📍 **What is near you**\nSend your location with 📎\n\n⏰ **Reminder**\n“remind me 10 minutes before”\n\n🎟️ **Fare**\n“Andheri to Ghatkopar ticket price”\n\n⚠️ **Metro closures**\n“is the metro running?”\n\nType it, or send a voice note.",
     },
     "hi": {
         "privacy": "आपकी गोपनीयता",
@@ -469,13 +498,41 @@ TEXT = {
         "plan_stay": "{t} रुकेंगे",
         "plan_fare": "ट्रेन और मेट्रो का किराया ₹{p}",
         "plan_order": "जगहों का क्रम ऐसा रखा है कि सफ़र सबसे कम हो।",
-        "plan_hour": "जहाँ आपने समय नहीं बताया, वहाँ मैंने 1 घंटा माना है। बदलने के लिए कहें “{x} पर 2 घंटे”।",
-        "plan_open": "खुलने और बंद होने का समय ख़ुद देख लें। वह मुझे नहीं पता।",
+        "plan_hour": "जहाँ आपने समय नहीं बताया, वहाँ रुकने का समय मैंने अंदाज़े से रखा है। बदलने के लिए कहें “{x} पर 2 घंटे”।",
+        "plan_order_open": "जगहों का क्रम ऐसा रखा है कि वे खुली मिलें।",
+        "plan_picked": "ये जगहें मैंने चुनी हैं। बदलने के लिए कहें “{x} छोड़ दो”, या जोड़ने के लिए किसी और जगह का नाम भेजें।",
         "plan_tap": "पूरा रास्ता देखने के लिए जगह पर टैप करें।",
         "plan_late": "यह प्लान {t} बजे के बाद ख़त्म होगा। कोई जगह छोड़ दें, या कम समय रुकें।",
         "plan_most": "मैं एक बार में {n} जगहों का प्लान बना सकता हूँ, इसलिए ये छोड़ दी हैं: {x}।",
         "plan_unknown": "यह नहीं मिला: {x}। इसे प्लान में नहीं रखा है।",
         "plan_far": "यहाँ का रास्ता नहीं बता सकता: {x}। इसके पास कोई स्टेशन या बस स्टॉप नहीं मिला।",
+        "sights": "मुंबई में {w}",
+        "sights_near": "{x} के पास {w}",
+        "sights_near_you": "आपके पास {w}",
+        "sights_any": "घूमने की जगहें",
+        "sights_beach": "समुद्र किनारे की जगहें",
+        "sights_temple": "मंदिर",
+        "sights_religious": "धार्मिक स्थल",
+        "sights_museum": "म्यूज़ियम और गैलरी",
+        "sights_nature": "पार्क और हरियाली",
+        "sights_market": "बाज़ार",
+        "sights_history": "ऐतिहासिक जगहें",
+        "sights_kids": "बच्चों के लिए जगहें",
+        "sight_hours": "{a} से {b} बजे तक",
+        "sight_always": "पूरे दिन खुला",
+        "sight_stay": "लगभग {t}",
+        "sight_free": "टिकट नहीं लगता",
+        "sight_away": "{d} दूर",
+        "sight_ferry": "सिर्फ़ फ़ेरी से, इसलिए रास्ता नहीं बता सकता",
+        "sight_far": "पास में कोई स्टेशन या बस स्टॉप नहीं है",
+        "sight_check": "जाने से पहले समय और टिकट की जानकारी जाँच लें: {x}।",
+        "sight_closed": "{d} को बंद",
+        "sight_shut": "ख़बर है कि यह अभी बंद है",
+        "sight_opens": "खुलने का समय: {t}",
+        "sight_closes": "बंद होने का समय: {t}",
+        "no_sights": "**उस समय कोई मशहूर जगह खुली नहीं मिली।**\nकोई और दिन, या मुंबई का कोई और इलाक़ा पूछें।",
+        "sights_start": "**क्या पूरा रास्ता बता दूँ?**\nआप कहाँ से निकलेंगे, यह भेजें: जगह का नाम, या 📎 से अपनी लोकेशन।",
+        "btn_day": "🗺️ इसका प्लान बनाएँ",
         "ask_stops": "**आप कौन सी जगहें देखना चाहते हैं?**\nज़्यादा से ज़्यादा {n} नाम भेजें, जैसे “गेटवे ऑफ़ इंडिया, हाजी अली और जुहू बीच”।",
         "btn_later": "⏩ बाद की गाड़ियाँ",
         "btn_back": "↩️ वापसी का सफ़र",
@@ -518,7 +575,7 @@ TEXT = {
         "long_voice": "**यह वॉइस नोट बहुत लंबा है।**\nकृपया {n} सेकंड से छोटा भेजें।",
         "not_yet": "**मैं अभी यह नहीं कर सकता।**\nमैं ट्रेन, मेट्रो और बस के समय बता सकता हूँ।",
         "off_topic": "**मैं सिर्फ़ मुंबई के सार्वजनिक परिवहन के बारे में मदद कर सकता हूँ।**\nमुझसे कुछ ऐसा पूछें: “दादर से ठाणे”।",
-        "help": "**मैं इनमें मदद कर सकता हूँ**\n\n🚆 **कहीं जाना हो**\n“दादर से ठाणे”\n\n🕒 **अगली ट्रेन, मेट्रो या बस**\n“पवई से अगली बस”\n\n🚌 **बस अभी कहाँ है**\n“बस 332 कहाँ है?”\n\n🗺️ **दिन भर का प्लान**\n“गेटवे ऑफ़ इंडिया, हाजी अली और जुहू बीच घूमना है”\n\n📍 **आस-पास क्या है**\n📎 दबाकर अपनी लोकेशन भेजें\n\n⏰ **रिमाइंडर**\n“10 मिनट पहले याद दिलाना”\n\n🎟️ **किराया**\n“अंधेरी से घाटकोपर का टिकट कितने का है?”\n\n⚠️ **मेट्रो बंद तो नहीं**\n“क्या मेट्रो चल रही है?”\n\nलिखकर या बोलकर पूछें।",
+        "help": "**मैं इनमें मदद कर सकता हूँ**\n\n🚆 **कहीं जाना हो**\n“दादर से ठाणे”\n\n🕒 **अगली ट्रेन, मेट्रो या बस**\n“पवई से अगली बस”\n\n🚌 **बस अभी कहाँ है**\n“बस 332 कहाँ है?”\n\n🗺️ **दिन भर का प्लान**\n“गेटवे ऑफ़ इंडिया, हाजी अली और जुहू बीच घूमना है”\n\n🏛️ **घूमने की जगहें**\n“दादर के पास क्या देख सकते हैं?”\n\n📍 **आस-पास क्या है**\n📎 दबाकर अपनी लोकेशन भेजें\n\n⏰ **रिमाइंडर**\n“10 मिनट पहले याद दिलाना”\n\n🎟️ **किराया**\n“अंधेरी से घाटकोपर का टिकट कितने का है?”\n\n⚠️ **मेट्रो बंद तो नहीं**\n“क्या मेट्रो चल रही है?”\n\nलिखकर या बोलकर पूछें।",
     },
     "mr": {
         "privacy": "तुमची गोपनीयता",
@@ -717,13 +774,41 @@ TEXT = {
         "plan_stay": "{t} थांबाल",
         "plan_fare": "ट्रेन आणि मेट्रोचे भाडे ₹{p}",
         "plan_order": "प्रवास सर्वात कमी होईल असा ठिकाणांचा क्रम लावला आहे.",
-        "plan_hour": "जिथे तुम्ही वेळ सांगितली नाही, तिथे मी 1 तास धरला आहे. बदलायचे असल्यास सांगा “{x} येथे 2 तास”.",
-        "plan_open": "उघडण्याच्या आणि बंद होण्याच्या वेळा तपासून घ्या. त्या मला माहीत नाहीत.",
+        "plan_hour": "जिथे तुम्ही वेळ सांगितली नाही, तिथे थांबण्याची वेळ मी अंदाजे धरली आहे. बदलायची असल्यास सांगा “{x} येथे 2 तास”.",
+        "plan_order_open": "ठिकाणे उघडी मिळतील असा क्रम लावला आहे.",
+        "plan_picked": "ही ठिकाणे मी निवडली आहेत. बदलायची असल्यास सांगा “{x} वगळा”, किंवा जोडायच्या ठिकाणाचे नाव पाठवा.",
         "plan_tap": "पूर्ण मार्ग पाहण्यासाठी ठिकाणावर टॅप करा.",
         "plan_late": "हा प्लॅन {t} नंतर पूर्ण होईल. एखादे ठिकाण वगळा, किंवा कमी वेळ थांबा.",
         "plan_most": "मी एका वेळी {n} ठिकाणांचा प्लॅन करू शकतो, म्हणून ही वगळली आहेत: {x}.",
         "plan_unknown": "हे सापडले नाही: {x}. ते प्लॅनमध्ये नाही.",
         "plan_far": "येथे जाण्याचा मार्ग सांगू शकत नाही: {x}. जवळ स्थानक किंवा बस स्टॉप सापडला नाही.",
+        "sights": "मुंबईतील {w}",
+        "sights_near": "{x} जवळील {w}",
+        "sights_near_you": "तुमच्या जवळील {w}",
+        "sights_any": "पाहण्यासारखी ठिकाणे",
+        "sights_beach": "समुद्रकिनारे",
+        "sights_temple": "मंदिरे",
+        "sights_religious": "धार्मिक स्थळे",
+        "sights_museum": "संग्रहालये आणि कलादालने",
+        "sights_nature": "उद्याने आणि निसर्ग",
+        "sights_market": "बाजार",
+        "sights_history": "ऐतिहासिक ठिकाणे",
+        "sights_kids": "मुलांसाठी ठिकाणे",
+        "sight_hours": "{a} ते {b}",
+        "sight_always": "दिवसभर खुले",
+        "sight_stay": "अंदाजे {t}",
+        "sight_free": "तिकीट नाही",
+        "sight_away": "{d} दूर",
+        "sight_ferry": "फक्त फेरीने, म्हणून मार्ग सांगू शकत नाही",
+        "sight_far": "जवळ स्थानक किंवा बस स्टॉप नाही",
+        "sight_check": "जाण्यापूर्वी वेळ आणि तिकीट तपासून घ्या: {x}.",
+        "sight_closed": "{d}ी बंद",
+        "sight_shut": "सध्या बंद असल्याची बातमी आहे",
+        "sight_opens": "उघडण्याची वेळ: {t}",
+        "sight_closes": "बंद होण्याची वेळ: {t}",
+        "no_sights": "**त्या वेळी कोणतेही प्रसिद्ध ठिकाण उघडे सापडले नाही.**\nदुसरा दिवस, किंवा मुंबईचा दुसरा भाग विचारा.",
+        "sights_start": "**पूर्ण मार्ग सांगू का?**\nतुम्ही कुठून निघणार ते पाठवा: ठिकाणाचे नाव, किंवा 📎 ने तुमचे लोकेशन.",
+        "btn_day": "🗺️ याचा प्लॅन करा",
         "ask_stops": "**तुम्हाला कोणती ठिकाणे पाहायची आहेत?**\nजास्तीत जास्त {n} नावे पाठवा, उदा. “गेटवे ऑफ इंडिया, हाजी अली आणि जुहू बीच”.",
         "btn_later": "⏩ नंतरच्या गाड्या",
         "btn_back": "↩️ परतीचा प्रवास",
@@ -766,7 +851,7 @@ TEXT = {
         "long_voice": "**ही व्हॉइस नोट खूप मोठी आहे.**\nकृपया {n} सेकंदांपेक्षा लहान पाठवा.",
         "not_yet": "**हे मला अजून करता येत नाही.**\nमी ट्रेन, मेट्रो आणि बसच्या वेळा सांगू शकतो.",
         "off_topic": "**मी फक्त मुंबईच्या सार्वजनिक वाहतुकीबद्दल मदत करू शकतो.**\nमला असे काही विचारा: “दादर ते ठाणे”.",
-        "help": "**मी यात मदत करू शकतो**\n\n🚆 **कुठे जायचे असेल तर**\n“दादर ते ठाणे”\n\n🕒 **पुढची ट्रेन, मेट्रो किंवा बस**\n“पवईहून पुढची बस”\n\n🚌 **बस आत्ता कुठे आहे**\n“बस 332 कुठे आहे?”\n\n🗺️ **दिवसभराचा प्लॅन**\n“गेटवे ऑफ इंडिया, हाजी अली आणि जुहू बीच फिरायचे आहे”\n\n📍 **जवळ काय आहे**\n📎 दाबून तुमचे लोकेशन पाठवा\n\n⏰ **आठवण**\n“10 मिनिटे आधी आठवण करून दे”\n\n🎟️ **भाडे**\n“अंधेरी ते घाटकोपर तिकीट किती?”\n\n⚠️ **मेट्रो बंद आहे का**\n“मेट्रो चालू आहे का?”\n\nलिहून किंवा बोलून विचारा.",
+        "help": "**मी यात मदत करू शकतो**\n\n🚆 **कुठे जायचे असेल तर**\n“दादर ते ठाणे”\n\n🕒 **पुढची ट्रेन, मेट्रो किंवा बस**\n“पवईहून पुढची बस”\n\n🚌 **बस आत्ता कुठे आहे**\n“बस 332 कुठे आहे?”\n\n🗺️ **दिवसभराचा प्लॅन**\n“गेटवे ऑफ इंडिया, हाजी अली आणि जुहू बीच फिरायचे आहे”\n\n🏛️ **पाहण्यासारखी ठिकाणे**\n“दादरजवळ काय बघण्यासारखे आहे?”\n\n📍 **जवळ काय आहे**\n📎 दाबून तुमचे लोकेशन पाठवा\n\n⏰ **आठवण**\n“10 मिनिटे आधी आठवण करून दे”\n\n🎟️ **भाडे**\n“अंधेरी ते घाटकोपर तिकीट किती?”\n\n⚠️ **मेट्रो बंद आहे का**\n“मेट्रो चालू आहे का?”\n\nलिहून किंवा बोलून विचारा.",
     },
 }
 STARS = re.compile(r"\*\*(.+?)\*\*")
@@ -810,6 +895,9 @@ EMOJI = {
     "ask_route": "🚌", "ask_stop": "🚏", "metro_no_live": "ℹ️",
     "plan": "🗺️", "plan_one": "🗺️", "plan_walk": "🚶", "plan_auto": "🛺", "plan_fare": "🎟️",
     "plan_late": "⚠️", "plan_most": "✋", "plan_unknown": "🔍", "plan_far": "😕", "ask_stops": "🗺️",
+    "sight_hours": "🕒", "sight_always": "🕒", "sight_ferry": "⛴️", "sight_far": "🚕", "sight_check": "⚠️",
+    "sight_closed": "⛔", "sight_shut": "⛔", "sight_opens": "🕒", "sight_closes": "⚠️", "no_sights": "😕",
+    "sight_stay": "⏳", "sights_start": "📍",
 }  # fmt: skip
 TRAIN, METRO_TRAIN = "🚆", "🚇"
 TICKET = "🎟️"
@@ -855,6 +943,11 @@ MAPS_WORDS = {"police": "police station", "fire_station": "fire station", "petro
 SERVICE_ICONS = {
     "hospital": "🏥", "police": "👮", "fire_station": "🚒", "pharmacy": "💊", "toilet": "🚻",
     "atm": "🏧", "petrol": "⛽",
+}  # fmt: skip
+SIGHTS = {
+    "beach": "🏖️", "seafront": "🌊", "landmark": "🏛️", "fort": "🏰", "lake": "🌊", "temple": "🛕",
+    "dargah": "🕌", "church": "⛪", "buddhist": "☸️", "museum": "🖼️", "zoo": "🐘", "nature": "🌳",
+    "garden": "🌳", "caves": "🪨", "market": "🛍️",
 }  # fmt: skip
 ALERTS = {"closed": "⛔", "delays": "🔴", "changed": "⚠️", "notice": "⚠️", "normal": "✅"}
 # Where the operators post, by line
@@ -1735,8 +1828,7 @@ def _way(way: Way, stations: Stations, language: str) -> list[str]:
 
 def plan(plan: Plan, now: datetime, stations: Stations, language: str) -> str:
     """The whole day, place by place."""
-    first, last = plan.legs[0].way, plan.legs[-1]
-    ends = last.way.arrives + (last.end.stay or STAY if last.visit else timedelta(0))
+    first, ends = plan.legs[0].way, plan.legs[-1].done
     visits = sum(leg.visit for leg in plan.legs)
     starts = clock(first.leaves, language, _day(first.leaves, now))
     finish = clock(ends, language, _day(ends, first.leaves))
@@ -1754,24 +1846,103 @@ def plan(plan: Plan, now: datetime, stations: Stations, language: str) -> str:
         reach = say("plan_reach", language, t=bold(clock(arrives, language)))
         stay = ""
         if leg.visit:
-            stay = say("plan_stay", language, t=_stay(leg.end.stay or STAY, language))
+            stay = say("plan_stay", language, t=_stay(leg.end.stays, language))
         lines = [
             _heading(f"{number}. {leg.end.name}"),
             say("plan_leave", language, t=clock(leaves, language)),
             *_way(leg.way, stations, language),
             _dots(reach, stay),
+            _opening(leg, language),
         ]
-        blocks.append("\n".join(lines))
+        blocks.append("\n".join(filter(None, lines)))
+    visited = [leg.end for leg in plan.legs if leg.visit]
+    unsure = [stop.name for stop in visited if not (stop.sight and stop.sight.sure)]
+    order = ""
+    if plan.chose_order:
+        order = say("plan_order_open" if plan.for_hours else "plan_order", language)
     notes = [
         say("plan_unknown", language, x=", ".join(plan.unknown)) if plan.unknown else "",
         say("plan_far", language, x=", ".join(plan.too_far)) if plan.too_far else "",
         say("plan_most", language, n=visits, x=", ".join(plan.left_out)) if plan.left_out else "",
-        say("plan_order", language) if plan.chose_order else "",
+        say("plan_picked", language, x=visited[-1].name) if plan.picked else order,
         say("plan_hour", language, x=plan.guessed_stay) if plan.guessed_stay else "",
-        say("plan_open", language),
+        say("sight_check", language, x=", ".join(unsure)) if unsure else "",
     ]
     blocks += [card("\n".join(filter(None, notes))), say("plan_tap", language)]
     return "\n\n".join([*blocks, _note("timetable", language)])
+
+
+def _opening(leg: Leg, language: str) -> str:
+    """What is in the way when they get there."""
+    if not leg.problem:
+        return ""
+    if leg.problem == "closed" and leg.end.sight.shut:
+        return bold(say("sight_shut", language))
+    if leg.problem == "closed":
+        day = say(f"day_{leg.way.arrives.weekday()}", language)
+        return bold(say("sight_closed", language, d=day))
+    time = clock(datetime.combine(leg.way.arrives, leg.limit), language)
+    text = say(f"sight_{leg.problem}", language, t=time)
+    return bold(text) if leg.problem == "closes" else text
+
+
+@dataclass
+class Idea:
+    """A famous place they may want to visit."""
+
+    sight: Sight
+    km: float | None  # by road, from the place they named
+    reachable: bool
+    by_ferry: bool
+
+
+def ideas(
+    place: str | None,  # None for all of Mumbai, and "" for the location they shared
+    interest: str | None,
+    found: list[Idea],
+    when: datetime,
+    now: datetime,
+    asks: bool,  # where they start from
+    language: str,
+) -> str:
+    """Famous places, with what people want to know before they choose."""
+    what = say(f"sights_{interest or 'any'}", language)
+    key = "sights" if place is None else "sights_near" if place else "sights_near_you"
+    title = say(key, language, w=what, x=place)
+    blocks = [f"🏛️ {_title(title, when, now, language)}"]
+    for idea in found:
+        sight = idea.sight
+        fee = ""
+        if sight.fee is not None:
+            fee = f"₹{sight.fee}" if sight.fee else say("sight_free", language)
+        away = say("sight_away", language, d=_far(idea.km, language)) if idea.km else ""
+        lines = [
+            _heading(f"{SIGHTS[sight.kind]} {sight.spot.name(language)}"),
+            *_open_hours(sight, when, language),
+            _dots(say("sight_stay", language, t=_stay(sight.stay, language)), fee, away),
+        ]
+        if not idea.reachable:
+            lines.append(_fit(say("sight_ferry" if idea.by_ferry else "sight_far", language)))
+        blocks.append("\n".join(lines))
+    unsure = [idea.sight.spot.name(language) for idea in found if not idea.sight.sure]
+    if unsure:
+        blocks.append(card(say("sight_check", language, x=", ".join(unsure))))
+    return "\n\n".join([*blocks, *([say("sights_start", language)] if asks else [])])
+
+
+def _open_hours(sight: Sight, when: datetime, language: str) -> list[str]:
+    if sight.always:
+        return [say("sight_always", language)]
+    spans = [
+        say(
+            "sight_hours",
+            language,
+            a=clock(datetime.combine(when, opens), language),
+            b=clock(datetime.combine(when, closes), language),
+        )
+        for opens, closes in sight.hours_on(when) or ()
+    ]
+    return [_fit(span) for span in spans]
 
 
 def _far(km: float, language: str) -> str:

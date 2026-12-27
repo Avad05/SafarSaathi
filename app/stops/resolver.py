@@ -12,6 +12,7 @@ from itertools import chain
 from pathlib import Path
 
 from app.stops.landmarks import PIN, PLACES, Landmarks, Spot, km
+from app.stops.sights import Sight, sights
 from app.stops.text import normalise
 
 FEEDS = {"rail": "train", "metro": "metro"}
@@ -54,6 +55,7 @@ VAGUE = {
     "mumbai", "navi", "new", "old", "shri", "chhatrapati", "airport", "the", "lower", "upper",
     "मुंबई", "नवी", "छत्रपति", "छत्रपती", "श्री", "लोअर",
 }  # fmt: skip
+SAME_PLACE_KM = 1  # a sight farther than this from a station with its name is another place
 FARTHEST_KM = 4  # a place farther than this from every station is not one we serve
 NEARLY_KM = 1  # stations this much farther than the nearest may have better trains
 MOST_NEAR = 2  # of each kind, train and metro
@@ -86,6 +88,7 @@ def variants(name: str) -> list[str]:
 class Stations:
     def __init__(self, raw: Path = Path("data/raw"), places: Path = PLACES):
         self.landmarks = Landmarks(places)
+        self.sights = sights if places.exists() else None
         self.pin: Spot | None = None
         self.where: dict[str, tuple[float, float]] = {}
         # First words of a name: "Kanjur" for Kanjur Marg
@@ -134,17 +137,33 @@ class Stations:
 
     def spot(self, name: str) -> Spot | None:
         """Where a landmark is, or the location they shared."""
-        return self.pin if name == PIN else self.landmarks.find(name)
+        if name == PIN:
+            return self.pin
+        sight = self.sight(name)
+        return sight.spot if sight else self.landmarks.find(name)
+
+    def sight(self, name: str) -> Sight | None:
+        """The famous place with this name, from our own list."""
+        if not self.sights or name == PIN:
+            return None
+        if sight := self.sights.exact(name):
+            return sight
+        # Amba Devi Temple is a place of its own, not a misspelt Mumbadevi Temple
+        known = self.landmarks.has(name) or any(self._exact(name, mode) for mode in self._index)
+        return None if known else self.sights.find(name)
 
     def find(self, name: str, mode: str = "any") -> Place | None:
         """Stations with this name. For mode "any", train and metro stations together."""
         if name == PIN:
             return None
         modes = [mode] if mode in self._index else list(self._index)
+        sight = self.sight(name)
         for match in (self._exact, self._start, self._close):
-            if match == self._close and self.landmarks.exact(name):
+            if match == self._close and (sight or self.landmarks.exact(name)):
                 return None  # Kalina is a place of its own, not a misspelt Kalwa
             stops = [stop for m in modes for stop in match(name, m)]
+            if sight and stops and self.km(sight.spot, stops[0]) > SAME_PLACE_KM:
+                return None  # Mahalaxmi Temple is not at Mahalaxmi station
             if stops:
                 return Place(tuple(dict.fromkeys(stops)))
         return None

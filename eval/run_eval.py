@@ -124,7 +124,8 @@ async def ask(gemini: Gemini, question: dict, wait: float, vocabulary: list[str]
     checked = [
         f for f in FIELDS if "clip" not in question or f not in ("origin", "destination", "via")
     ]
-    checked += [f for f in ("time_type", "day", "stops", "in_order", "route") if f in question]
+    more = ("time_type", "day", "stops", "in_order", "route", "interest", "minutes_free")
+    checked += [f for f in more if f in question]
     wrong = [f for f in checked if not same(f, expected[f], query[f])]
     return {"question": question, "query": query, "wrong": wrong, "seconds": seconds}
 

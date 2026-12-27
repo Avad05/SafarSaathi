@@ -20,10 +20,12 @@ Day = Literal[
     "saturday",
     "sunday",
 ]
+Interest = Literal["beach", "temple", "religious", "museum", "nature", "market", "history", "kids"]
 Intent = Literal[
     "next_arrival",
     "plan_trip",
     "itinerary",
+    "sights",
     "track",
     "nearest_stop",
     "set_reminder",
@@ -70,6 +72,14 @@ class Query(BaseModel):
     )
     in_order: bool = Field(
         default=False, description="Itinerary only: they said which place comes first"
+    )
+    interest: Interest | None = Field(
+        default=None, description="Sights and itinerary only: the type of places they want to see"
+    )
+    minutes_free: int | None = Field(
+        default=None,
+        description="Sights and itinerary only: how long they have, if they said it. "
+        "Half a day is 240, not 720. A whole day is 480",
     )
     follow_up: bool = Field(description="True if it only makes sense with the previous question")
 

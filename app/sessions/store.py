@@ -17,7 +17,7 @@ from app.understanding.schema import Query, Visit, When
 
 KEEP_SECONDS = 600
 PIN_LASTS = timedelta(minutes=10)
-Button = Literal["later", "back", "bus", "train", "auto", "services", "remind"]
+Button = Literal["later", "back", "bus", "train", "auto", "services", "remind", "day"]
 
 
 @dataclass
@@ -26,6 +26,7 @@ class Session:
     time_given: datetime | None = None  # the time in it is the first one after this
     missing: Literal["origin", "destination", "stops"] | None = None  # what we asked them for
     plan: Query | None = None  # the last day out they planned
+    looking: Query | None = None  # the last time they asked what there is to see
     way: Way | None = None  # the trip we suggested last
     legs: list[tuple[str, str]] = field(default_factory=list)  # label, and one part of the day
     live: list[tuple[str, str]] = field(default_factory=list)  # label, and a bus to follow
@@ -73,7 +74,7 @@ class Session:
             changes = {
                 "origin": new.origin or old.origin,
                 "destination": new.destination or old.destination,
-                "time": old.time if new.time.type in ("now", "later") else new.time,
+                "time": new.time if _says_when(new) else old.time,
                 "stops": _changed(old.stops, new.stops),
                 "in_order": new.in_order or old.in_order,
                 "intent": "itinerary",
@@ -83,6 +84,23 @@ class Session:
             new = new.model_copy(update=changes)
         self.start(new, now)
         self.plan = new
+        return new
+
+    def look(self, new: Query, now: datetime) -> Query:
+        """What there is to see, or a change to the last time they asked: "and temples?" """
+        old, place = self.looking, new.origin or new.destination
+        if old and new.follow_up:
+            place = place or old.origin
+            changes = {
+                "intent": "sights",
+                "time": new.time if _says_when(new) else old.time,
+                "interest": new.interest or old.interest,
+                "minutes_free": new.minutes_free or old.minutes_free,
+            }
+            new = new.model_copy(update=changes)
+        new = new.model_copy(update={"origin": place, "destination": None})
+        self.start(new, now)
+        self.looking = new
         return new
 
     def add(self, new: Query, now: datetime) -> Query:
@@ -102,7 +120,7 @@ class Session:
                 changes["route"] = new.route or old.route
             if new.time.type == "later" or self.missing:
                 changes["intent"] = old.intent
-            if new.time.type in ("now", "later"):
+            if not _says_when(new):
                 changes["time"] = old.time
                 if _is_way_back(new, old) and self.arrives:
                     changes["time"] = When(type="now", value=None)
@@ -157,7 +175,7 @@ class Session:
             # "any" in a follow-up keeps the last vehicle, so the bus has to go first
             self.question = old = old.model_copy(update={"mode": "any", "route": None})
         back = button == "back"
-        intent = "set_reminder" if button == "remind" else old.intent
+        intent = {"remind": "set_reminder", "day": "itinerary"}.get(button, old.intent)
         if button == "services":
             nearby = {"intent": "nearest_stop", "service": "all", "destination": None}
             return old.model_copy(update={**nearby, "heard": None, "follow_up": True})
@@ -181,6 +199,11 @@ class Session:
         self.missing = missing
         if self.question.intent == "itinerary":
             self.plan = self.question
+
+
+def _says_when(new: Query) -> bool:
+    """ "At 8 pm" or "on Sunday", and not "after that"."""
+    return new.time.type not in ("now", "later") or bool(new.time.day)
 
 
 def _changed(old: list[Visit], new: list[Visit]) -> list[Visit]:
