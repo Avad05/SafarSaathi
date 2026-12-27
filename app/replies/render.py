@@ -11,10 +11,12 @@ from urllib.parse import quote_plus
 
 from app.replies.markup import MAY_BREAK, bold, card, fold, italic, link, plain
 from app.sessions.reminders import Leaving, Reminder
+from app.stops.landmarks import Spot
 from app.stops.resolver import Stations
 from app.stops.services import Service
 from app.transit.alerts import Alert
-from app.transit.buses import Bus
+from app.transit.buses import Bus, Sighting
+from app.transit.day import STAY, Leg, Plan, Way
 from app.transit.fares import Ticket, fares
 from app.transit.mixed import Mixed
 from app.transit.otp import Departure, Journey, Ride
@@ -177,6 +179,56 @@ TEXT = {
         "bus_faster": "Bus {r} may be faster",
         "around": "about {t}",
         "bus_unsure": "Timetable only, so it may not come",
+        "one_hour": "1 hour",
+        "day_0": "Monday",
+        "day_1": "Tuesday",
+        "day_2": "Wednesday",
+        "day_3": "Thursday",
+        "day_4": "Friday",
+        "day_5": "Saturday",
+        "day_6": "Sunday",
+        "btn_where": "📍 Where is bus {r} ({t})?",
+        "btn_follow": "🗺️ Follow it on the map",
+        "btn_stop_map": "⏹️ Stop the live map",
+        "last_near": "Last seen near|{x}",
+        "seen_now": "just now",
+        "seen_ago": "{n} min ago",
+        "stops_left": "{n} stops away",
+        "one_stop_left": "1 stop away",
+        "at_your_stop": "at your stop",
+        "comes_at": "Reaches {x}|at about {t}",
+        "live_from": "Live data: {x}, via {y}",
+        "map_moves": "The map above moves with the bus.",
+        "map_ended": "The live map has stopped.",
+        "bus_passed": "**This bus has reached your stop or passed it.**",
+        "bus_lost": "**This bus isn't sending its position right now.**\nPlease ask for the next bus again.",
+        "not_sending": "I can't see where these buses are right now.",
+        "running": "Bus {r} right now",
+        "none_running": "**No bus {r} is sending its position right now.**",
+        "ask_route": "**Which bus?**\nSend its number and your stop, such as “bus 332 from Kurla station”.",
+        "ask_stop": "**Which stop are you at?**\nSend its name or your location, and I will tell you when the bus comes.",
+        "metro_no_live": "**No metro in Mumbai shares where its trains are.**\nSo I can only go by the timetable.",
+        "should_be": "{t} metro towards {x}: should be near {y} now",
+        "plan": "Your plan: {n} places",
+        "plan_one": "Your plan: 1 place",
+        "plan_times": "Start {a},|finish at about {b}",
+        "plan_from": "From {x}",
+        "plan_to": "{x}|to {a}",
+        "plan_leave": "Leave at {t}",
+        "plan_walk": "Walk about {t}",
+        "plan_auto": "Auto or taxi, about {t}",
+        "plan_reach": "Reach at about {t}",
+        "plan_stay": "stay {t}",
+        "plan_fare": "₹{p} for trains and metro",
+        "plan_order": "I chose the order with the least travel.",
+        "plan_hour": "Where you gave no time, I counted 1 hour. To change it, say “2 hours at {x}”.",
+        "plan_open": "Please check opening times. I don't know them.",
+        "plan_tap": "Tap a place for the full steps.",
+        "plan_late": "This plan ends after {t}. Leave out a place, or stay for less time.",
+        "plan_most": "I can plan {n} places at a time, so I left out: {x}.",
+        "plan_unknown": "I couldn't find: {x}. It is not in the plan.",
+        "plan_far": "I can't plan the way to: {x}. I know no station or bus stop near it.",
+        "ask_stops": "**Which places do you want to visit?**\nSend up to {n}, such as “Gateway of India, Haji Ali and Juhu Beach”.",
         "btn_later": "⏩ Later times",
         "btn_back": "↩️ Way back",
         "btn_bus": "🚌 By bus",
@@ -218,7 +270,7 @@ TEXT = {
         "long_voice": "**That voice note is too long.**\nPlease keep it under {n} seconds.",
         "not_yet": "**I can't do that yet.**\nI can tell you train, metro and bus times.",
         "off_topic": "**I can only help with public transport in Mumbai.**\nAsk me something like “Dadar to Thane”.",
-        "help": "**Here is what I can do**\n\n🚆 **Plan a trip**\n“Dadar to Thane”\n\n🕒 **Next train, metro or bus**\n“next bus from Powai”\n\n📍 **What is near you**\nSend your location with 📎\n\n⏰ **Reminder**\n“remind me 10 minutes before”\n\n🎟️ **Fare**\n“Andheri to Ghatkopar ticket price”\n\n⚠️ **Metro closures**\n“is the metro running?”\n\nType it, or send a voice note.",
+        "help": "**Here is what I can do**\n\n🚆 **Plan a trip**\n“Dadar to Thane”\n\n🕒 **Next train, metro or bus**\n“next bus from Powai”\n\n🚌 **Where the bus is now**\n“where is bus 332”\n\n🗺️ **Plan a day out**\n“plan a day: Gateway of India, Haji Ali and Juhu Beach”\n\n📍 **What is near you**\nSend your location with 📎\n\n⏰ **Reminder**\n“remind me 10 minutes before”\n\n🎟️ **Fare**\n“Andheri to Ghatkopar ticket price”\n\n⚠️ **Metro closures**\n“is the metro running?”\n\nType it, or send a voice note.",
     },
     "hi": {
         "privacy": "आपकी गोपनीयता",
@@ -375,6 +427,56 @@ TEXT = {
         "bus_faster": "बस {r} से शायद जल्दी पहुँचेंगे",
         "around": "लगभग {t}",
         "bus_unsure": "सिर्फ़ टाइमटेबल का समय है,|हो सकता है कि बस न आए",
+        "one_hour": "1 घंटा",
+        "day_0": "सोमवार",
+        "day_1": "मंगलवार",
+        "day_2": "बुधवार",
+        "day_3": "गुरुवार",
+        "day_4": "शुक्रवार",
+        "day_5": "शनिवार",
+        "day_6": "रविवार",
+        "btn_where": "📍 {t} की बस {r} कहाँ है?",
+        "btn_follow": "🗺️ मैप पर बस को देखते रहें",
+        "btn_stop_map": "⏹️ लाइव मैप बंद करें",
+        "last_near": "पिछली लोकेशन:|{x} के पास",
+        "seen_now": "अभी-अभी",
+        "seen_ago": "{n} मिनट पहले",
+        "stops_left": "{n} स्टॉप दूर",
+        "one_stop_left": "1 स्टॉप दूर",
+        "at_your_stop": "आपके स्टॉप पर",
+        "comes_at": "{x} पर|लगभग {t} बजे पहुँचेगी",
+        "live_from": "लाइव डेटा: {x}, {y} से",
+        "map_moves": "ऊपर का मैप बस के साथ चलता रहेगा।",
+        "map_ended": "लाइव मैप बंद हो गया है।",
+        "bus_passed": "**यह बस आपके स्टॉप पर पहुँच गई है या आगे निकल चुकी है।**",
+        "bus_lost": "**इस बस की लोकेशन अभी नहीं मिल रही है।**\nकृपया अगली बस के लिए फिर से पूछें।",
+        "not_sending": "ये बसें अभी कहाँ हैं, यह पता नहीं चल रहा है।",
+        "running": "बस {r} अभी कहाँ है",
+        "none_running": "**बस {r} की लोकेशन अभी नहीं मिल रही है।**",
+        "ask_route": "**कौन सी बस?**\nबस का नंबर और अपना स्टॉप भेजें, जैसे “कुर्ला स्टेशन से बस 332”।",
+        "ask_stop": "**आप किस स्टॉप पर हैं?**\nस्टॉप का नाम या अपनी लोकेशन भेजें, मैं बता दूँगा कि बस कब आएगी।",
+        "metro_no_live": "**मुंबई की कोई भी मेट्रो अपनी ट्रेनों की लाइव लोकेशन नहीं बताती।**\nइसलिए मैं सिर्फ़ टाइमटेबल से बता सकता हूँ।",
+        "should_be": "{t} की मेट्रो, {x} की ओर: अभी {y} के पास होनी चाहिए",
+        "plan": "आपका प्लान: {n} जगहें",
+        "plan_one": "आपका प्लान: 1 जगह",
+        "plan_times": "{a} बजे शुरू,|लगभग {b} बजे ख़त्म",
+        "plan_from": "{x} से",
+        "plan_to": "{x}|{a} तक",
+        "plan_leave": "{t} बजे निकलें",
+        "plan_walk": "लगभग {t} पैदल",
+        "plan_auto": "ऑटो या टैक्सी, लगभग {t}",
+        "plan_reach": "लगभग {t} बजे पहुँचेंगे",
+        "plan_stay": "{t} रुकेंगे",
+        "plan_fare": "ट्रेन और मेट्रो का किराया ₹{p}",
+        "plan_order": "जगहों का क्रम ऐसा रखा है कि सफ़र सबसे कम हो।",
+        "plan_hour": "जहाँ आपने समय नहीं बताया, वहाँ मैंने 1 घंटा माना है। बदलने के लिए कहें “{x} पर 2 घंटे”।",
+        "plan_open": "खुलने और बंद होने का समय ख़ुद देख लें। वह मुझे नहीं पता।",
+        "plan_tap": "पूरा रास्ता देखने के लिए जगह पर टैप करें।",
+        "plan_late": "यह प्लान {t} बजे के बाद ख़त्म होगा। कोई जगह छोड़ दें, या कम समय रुकें।",
+        "plan_most": "मैं एक बार में {n} जगहों का प्लान बना सकता हूँ, इसलिए ये छोड़ दी हैं: {x}।",
+        "plan_unknown": "यह नहीं मिला: {x}। इसे प्लान में नहीं रखा है।",
+        "plan_far": "यहाँ का रास्ता नहीं बता सकता: {x}। इसके पास कोई स्टेशन या बस स्टॉप नहीं मिला।",
+        "ask_stops": "**आप कौन सी जगहें देखना चाहते हैं?**\nज़्यादा से ज़्यादा {n} नाम भेजें, जैसे “गेटवे ऑफ़ इंडिया, हाजी अली और जुहू बीच”।",
         "btn_later": "⏩ बाद की गाड़ियाँ",
         "btn_back": "↩️ वापसी का सफ़र",
         "btn_bus": "🚌 बस से",
@@ -416,7 +518,7 @@ TEXT = {
         "long_voice": "**यह वॉइस नोट बहुत लंबा है।**\nकृपया {n} सेकंड से छोटा भेजें।",
         "not_yet": "**मैं अभी यह नहीं कर सकता।**\nमैं ट्रेन, मेट्रो और बस के समय बता सकता हूँ।",
         "off_topic": "**मैं सिर्फ़ मुंबई के सार्वजनिक परिवहन के बारे में मदद कर सकता हूँ।**\nमुझसे कुछ ऐसा पूछें: “दादर से ठाणे”।",
-        "help": "**मैं इनमें मदद कर सकता हूँ**\n\n🚆 **कहीं जाना हो**\n“दादर से ठाणे”\n\n🕒 **अगली ट्रेन, मेट्रो या बस**\n“पवई से अगली बस”\n\n📍 **आस-पास क्या है**\n📎 दबाकर अपनी लोकेशन भेजें\n\n⏰ **रिमाइंडर**\n“10 मिनट पहले याद दिलाना”\n\n🎟️ **किराया**\n“अंधेरी से घाटकोपर का टिकट कितने का है?”\n\n⚠️ **मेट्रो बंद तो नहीं**\n“क्या मेट्रो चल रही है?”\n\nलिखकर या बोलकर पूछें।",
+        "help": "**मैं इनमें मदद कर सकता हूँ**\n\n🚆 **कहीं जाना हो**\n“दादर से ठाणे”\n\n🕒 **अगली ट्रेन, मेट्रो या बस**\n“पवई से अगली बस”\n\n🚌 **बस अभी कहाँ है**\n“बस 332 कहाँ है?”\n\n🗺️ **दिन भर का प्लान**\n“गेटवे ऑफ़ इंडिया, हाजी अली और जुहू बीच घूमना है”\n\n📍 **आस-पास क्या है**\n📎 दबाकर अपनी लोकेशन भेजें\n\n⏰ **रिमाइंडर**\n“10 मिनट पहले याद दिलाना”\n\n🎟️ **किराया**\n“अंधेरी से घाटकोपर का टिकट कितने का है?”\n\n⚠️ **मेट्रो बंद तो नहीं**\n“क्या मेट्रो चल रही है?”\n\nलिखकर या बोलकर पूछें।",
     },
     "mr": {
         "privacy": "तुमची गोपनीयता",
@@ -573,6 +675,56 @@ TEXT = {
         "bus_faster": "बस {r} ने कदाचित लवकर पोहोचाल",
         "around": "अंदाजे {t}",
         "bus_unsure": "फक्त वेळापत्रकातील वेळ आहे,|बस कदाचित येणार नाही",
+        "one_hour": "1 तास",
+        "day_0": "सोमवार",
+        "day_1": "मंगळवार",
+        "day_2": "बुधवार",
+        "day_3": "गुरुवार",
+        "day_4": "शुक्रवार",
+        "day_5": "शनिवार",
+        "day_6": "रविवार",
+        "btn_where": "📍 {t} ची बस {r} कुठे आहे?",
+        "btn_follow": "🗺️ नकाशावर बस पाहत राहा",
+        "btn_stop_map": "⏹️ लाइव्ह नकाशा थांबवा",
+        "last_near": "शेवटचे लोकेशन:|{x} जवळ",
+        "seen_now": "आत्ताच",
+        "seen_ago": "{n} मिनिटांपूर्वी",
+        "stops_left": "{n} थांबे दूर",
+        "one_stop_left": "1 थांबा दूर",
+        "at_your_stop": "तुमच्या थांब्यावर",
+        "comes_at": "{x} येथे|अंदाजे {t} वाजता पोहोचेल",
+        "live_from": "लाइव्ह डेटा: {x}, {y} कडून",
+        "map_moves": "वरचा नकाशा बससोबत पुढे सरकत राहील.",
+        "map_ended": "लाइव्ह नकाशा थांबला आहे.",
+        "bus_passed": "**ही बस तुमच्या थांब्यावर पोहोचली आहे किंवा पुढे गेली आहे.**",
+        "bus_lost": "**या बसचे लोकेशन आत्ता मिळत नाही.**\nकृपया पुढच्या बससाठी पुन्हा विचारा.",
+        "not_sending": "या बस आत्ता कुठे आहेत, ते कळत नाही.",
+        "running": "बस {r} आत्ता कुठे आहे",
+        "none_running": "**बस {r} चे लोकेशन आत्ता मिळत नाही.**",
+        "ask_route": "**कोणती बस?**\nबसचा नंबर आणि तुमचा थांबा पाठवा, उदा. “कुर्ला स्टेशनहून बस 332”.",
+        "ask_stop": "**तुम्ही कोणत्या थांब्यावर आहात?**\nथांब्याचे नाव किंवा तुमचे लोकेशन पाठवा, बस कधी येईल ते मी सांगतो.",
+        "metro_no_live": "**मुंबईतील कोणतीही मेट्रो आपल्या गाड्यांचे लाइव्ह लोकेशन देत नाही.**\nत्यामुळे मी फक्त वेळापत्रकावरून सांगू शकतो.",
+        "should_be": "{t} ची मेट्रो, दिशा {x}: आत्ता {y} जवळ असायला हवी",
+        "plan": "तुमचा प्लॅन: {n} ठिकाणे",
+        "plan_one": "तुमचा प्लॅन: 1 ठिकाण",
+        "plan_times": "{a} वाजता सुरू,|अंदाजे {b} वाजता पूर्ण",
+        "plan_from": "{x} येथून",
+        "plan_to": "{x}|{a} पर्यंत",
+        "plan_leave": "{t} वाजता निघा",
+        "plan_walk": "अंदाजे {t} चालत",
+        "plan_auto": "रिक्षा किंवा टॅक्सी, अंदाजे {t}",
+        "plan_reach": "अंदाजे {t} वाजता पोहोचाल",
+        "plan_stay": "{t} थांबाल",
+        "plan_fare": "ट्रेन आणि मेट्रोचे भाडे ₹{p}",
+        "plan_order": "प्रवास सर्वात कमी होईल असा ठिकाणांचा क्रम लावला आहे.",
+        "plan_hour": "जिथे तुम्ही वेळ सांगितली नाही, तिथे मी 1 तास धरला आहे. बदलायचे असल्यास सांगा “{x} येथे 2 तास”.",
+        "plan_open": "उघडण्याच्या आणि बंद होण्याच्या वेळा तपासून घ्या. त्या मला माहीत नाहीत.",
+        "plan_tap": "पूर्ण मार्ग पाहण्यासाठी ठिकाणावर टॅप करा.",
+        "plan_late": "हा प्लॅन {t} नंतर पूर्ण होईल. एखादे ठिकाण वगळा, किंवा कमी वेळ थांबा.",
+        "plan_most": "मी एका वेळी {n} ठिकाणांचा प्लॅन करू शकतो, म्हणून ही वगळली आहेत: {x}.",
+        "plan_unknown": "हे सापडले नाही: {x}. ते प्लॅनमध्ये नाही.",
+        "plan_far": "येथे जाण्याचा मार्ग सांगू शकत नाही: {x}. जवळ स्थानक किंवा बस स्टॉप सापडला नाही.",
+        "ask_stops": "**तुम्हाला कोणती ठिकाणे पाहायची आहेत?**\nजास्तीत जास्त {n} नावे पाठवा, उदा. “गेटवे ऑफ इंडिया, हाजी अली आणि जुहू बीच”.",
         "btn_later": "⏩ नंतरच्या गाड्या",
         "btn_back": "↩️ परतीचा प्रवास",
         "btn_bus": "🚌 बसने",
@@ -614,7 +766,7 @@ TEXT = {
         "long_voice": "**ही व्हॉइस नोट खूप मोठी आहे.**\nकृपया {n} सेकंदांपेक्षा लहान पाठवा.",
         "not_yet": "**हे मला अजून करता येत नाही.**\nमी ट्रेन, मेट्रो आणि बसच्या वेळा सांगू शकतो.",
         "off_topic": "**मी फक्त मुंबईच्या सार्वजनिक वाहतुकीबद्दल मदत करू शकतो.**\nमला असे काही विचारा: “दादर ते ठाणे”.",
-        "help": "**मी यात मदत करू शकतो**\n\n🚆 **कुठे जायचे असेल तर**\n“दादर ते ठाणे”\n\n🕒 **पुढची ट्रेन, मेट्रो किंवा बस**\n“पवईहून पुढची बस”\n\n📍 **जवळ काय आहे**\n📎 दाबून तुमचे लोकेशन पाठवा\n\n⏰ **आठवण**\n“10 मिनिटे आधी आठवण करून दे”\n\n🎟️ **भाडे**\n“अंधेरी ते घाटकोपर तिकीट किती?”\n\n⚠️ **मेट्रो बंद आहे का**\n“मेट्रो चालू आहे का?”\n\nलिहून किंवा बोलून विचारा.",
+        "help": "**मी यात मदत करू शकतो**\n\n🚆 **कुठे जायचे असेल तर**\n“दादर ते ठाणे”\n\n🕒 **पुढची ट्रेन, मेट्रो किंवा बस**\n“पवईहून पुढची बस”\n\n🚌 **बस आत्ता कुठे आहे**\n“बस 332 कुठे आहे?”\n\n🗺️ **दिवसभराचा प्लॅन**\n“गेटवे ऑफ इंडिया, हाजी अली आणि जुहू बीच फिरायचे आहे”\n\n📍 **जवळ काय आहे**\n📎 दाबून तुमचे लोकेशन पाठवा\n\n⏰ **आठवण**\n“10 मिनिटे आधी आठवण करून दे”\n\n🎟️ **भाडे**\n“अंधेरी ते घाटकोपर तिकीट किती?”\n\n⚠️ **मेट्रो बंद आहे का**\n“मेट्रो चालू आहे का?”\n\nलिहून किंवा बोलून विचारा.",
     },
 }
 STARS = re.compile(r"\*\*(.+?)\*\*")
@@ -653,6 +805,11 @@ EMOJI = {
     "emergency": "🆘", "tap_place": "🗺️", "directions": "🧭", "no_service": "😕", "more_on_maps": "🔎",
     "no_route": "😕", "no_bus": "😕", "no_buses": "😕", "no_direct_bus": "😕", "down": "😕",
     "not_yet": "🚧",
+    "last_near": "📍", "comes_at": "🕒", "live_from": "📡", "map_moves": "🗺️", "map_ended": "⏹️",
+    "bus_passed": "🚏", "bus_lost": "😕", "not_sending": "ℹ️", "running": "🚌", "none_running": "😕",
+    "ask_route": "🚌", "ask_stop": "🚏", "metro_no_live": "ℹ️",
+    "plan": "🗺️", "plan_one": "🗺️", "plan_walk": "🚶", "plan_auto": "🛺", "plan_fare": "🎟️",
+    "plan_late": "⚠️", "plan_most": "✋", "plan_unknown": "🔍", "plan_far": "😕", "ask_stops": "🗺️",
 }  # fmt: skip
 TRAIN, METRO_TRAIN = "🚆", "🚇"
 TICKET = "🎟️"
@@ -705,7 +862,10 @@ POSTS = dict.fromkeys(("2A", "2B", "7", "M"), "MMMOCL_Official")
 POSTS |= {"1": "MumbaiMetro01", "3": "MumbaiMetro3"}
 VEHICLES = {"train": "🚆", "metro": "🚇", "bus": "🚌"}
 SHOWN_CLOSED = 3  # stations
+# Whose buses they are, by how the feed's trip IDs start
+OPERATORS = {"best": "BEST", "tmt": "TMT", "kdmt": "KDMT", "vvmt": "VVMT", "nmmt": "NMMT"}
 SHORT_WALK = 3  # minutes; shorter walks are not worth mentioning
+WORTH_SAYING = 5  # and in a plan for the day, which must stay short
 
 RAIL_LINES = {
     "Western line": {"hi": "वेस्टर्न लाइन", "mr": "पश्चिम मार्ग"},
@@ -808,8 +968,11 @@ def clock(
 
 
 def _day(time: datetime, now: datetime) -> str:
-    """ "tomorrow", or nothing for today. At 11 pm, ten past midnight is still tonight."""
+    """ "tomorrow", a day of the week, or nothing for today. At 11 pm, ten past midnight is still
+    tonight."""
     is_later = time.date() > now.date() and (time - NIGHT).date() > (now - NIGHT).date()
+    if is_later and (time.date() - now.date()).days > 1:
+        return f"day_{time.weekday()}"
     return "tomorrow" if is_later else ""
 
 
@@ -1430,6 +1593,185 @@ def buses(
         blocks.append("\n".join(filter(None, lines)))
     live = any(bus.live for bus in found)
     return "\n\n".join([*blocks, _note("bus_live" if live else "bus_timetable", language)])
+
+
+def follow_label(bus: Bus, language: str) -> str:
+    return say("btn_where", language, r=bus.route, t=hour(bus.departs))
+
+
+def _seen_ago(seen: Sighting, now: datetime, language: str) -> str:
+    minutes = round((now - seen.seen).total_seconds() / 60)
+    return say("seen_ago", language, n=minutes) if minutes >= 1 else say("seen_now", language)
+
+
+def _live_source(seen: list[Sighting], language: str) -> str:
+    """The feed asks for this credit wherever its positions are shown."""
+    whose = dict.fromkeys(one.trip.partition("_")[0] for one in seen)
+    names = ", ".join(OPERATORS.get(name, name.upper()) for name in whose)
+    source = link("reclaim.city", "https://reclaim.city")
+    return italic(say("live_from", language, x=names, y=source))
+
+
+def whereabouts(found: list[Sighting], now: datetime, language: str) -> str:
+    """Where each bus was seen last, and when it reaches the stop where they wait."""
+    blocks = []
+    for seen in found:
+        away = ""
+        if seen.left is not None:
+            key = ("at_your_stop", "one_stop_left")[seen.left] if seen.left < 2 else "stops_left"
+            away = say(key, language, n=seen.left)
+        name = TEXT[language]["bus"].format(r=seen.route)
+        lines = [
+            f"{VEHICLES['bus']} {bold(name)} → {bus_stop(seen.towards)}",
+            _fit(say("last_near", language, x=bold(bus_stop(seen.near)))),
+            _dots(_seen_ago(seen, now, language), away),
+        ]
+        if seen.arrives:
+            time = bold(hour(seen.arrives))
+            lines.append(_fit(say("comes_at", language, x=bus_stop(seen.stop), t=time)))
+        blocks.append("\n".join(lines))
+    return "\n\n".join([*blocks, _live_source(found, language)])
+
+
+def running(route: str, found: list[Sighting], most: int, now: datetime, language: str) -> str:
+    """Every bus of a route, by where it goes. Then we ask for their stop."""
+    ask = say("ask_stop", language)
+    if not found:
+        return f"{say('none_running', language, r=route)}\n\n{ask}"
+    ways: dict[tuple[str, str], list[Sighting]] = {}
+    for seen in found:
+        ways.setdefault((seen.route, seen.towards), []).append(seen)
+    blocks = [bold(say("running", language, r=route))]
+    for (number, towards), some in ways.items():
+        lines = [f"{bold(number)} → {bold(bus_stop(towards))}"]
+        for seen in some[:most]:
+            near = _fit(say("last_near", language, x=bus_stop(seen.near)))
+            lines.append(f"{near}\n{_seen_ago(seen, now, language)}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join([*blocks, _live_source(found, language), ask])
+
+
+def metro_whereabouts(
+    coming: list[tuple[Departure, str]], stations: Stations, language: str
+) -> str:
+    rows = [
+        say(
+            "should_be",
+            language,
+            t=bold(hour(train.departs)),
+            x=_towards(train, stations, language),
+            y=bold(_short(stations.name(station, language))),
+        )
+        for train, station in coming
+    ]
+    return "\n\n".join([say("metro_no_live", language), *rows])
+
+
+def place_name(spot: Spot, language: str) -> str:
+    return bus_stop(spot.name(language)) if spot.rank == 1 else _short(spot.name(language))
+
+
+def leg_label(number: int, leg: Leg, language: str) -> str:
+    return f"🧭 {number}. {leg.end.name}"
+
+
+def leg_code(leg: Leg) -> str:
+    """What the button does: Google Maps on foot or by road, and our own steps for the rest."""
+    a, b, way = leg.start.spot, leg.end.spot, leg.way
+    if way.on_foot or way.by_auto:
+        mode = "walking" if way.on_foot else "driving"
+        ends = f"origin={a.lat},{a.lon}&destination={b.lat},{b.lon}"
+        return f"https://www.google.com/maps/dir/?api=1&{ends}&travelmode={mode}"
+    minutes, digits = int(way.leaves.timestamp()) // 60, ""
+    while minutes:
+        minutes, digit = divmod(minutes, 36)
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[digit] + digits
+    return f"{a.lat:.5f},{a.lon:.5f};{b.lat:.5f},{b.lon:.5f}@{digits}"
+
+
+def _stay(time: timedelta, language: str) -> str:
+    return say("one_hour", language) if time == timedelta(hours=1) else _length(time, language)
+
+
+def _way(way: Way, stations: Stations, language: str) -> list[str]:
+    """One line for each vehicle. The steps between them are behind the button."""
+
+    def by_auto(takes: timedelta) -> str:
+        return say("plan_auto", language, t=_length(takes, language))
+
+    def bus(one: Bus) -> str:
+        name = say(
+            "bus_at_time",
+            language,
+            x=TEXT[language]["bus"].format(r=one.route),
+            t=hour(one.departs),
+        )
+        return _fit(
+            f"{VEHICLES['bus']} {say('plan_to', language, x=name, a=bus_stop(one.destination))}"
+        )
+
+    if way.on_foot:
+        return [say("plan_walk", language, t=_length(way.arrives - way.leaves, language))]
+    if way.by_auto:
+        return [by_auto(way.arrives - way.leaves)]
+
+    def walk(minutes: int) -> list[str]:
+        time = _length(timedelta(minutes=minutes), language)
+        return [say("plan_walk", language, t=time)] if minutes >= WORTH_SAYING else []
+
+    lines = [by_auto(way.auto_before)] if way.auto_before else walk(way.walk_before)
+    lines += [bus(way.before)] if way.before else []
+    for ride in way.rides:
+        name = _called(ride, stations, language)
+        if ride.every:
+            name = f"{_capital(name)}, {say('every', language, n=ride.every)}"
+        else:
+            name = say("at_time", language, t=hour(ride.departs), x=name)
+        to = _short(stations.translate(ride.destination, language))
+        lines.append(_fit(f"{vehicle(ride)} {say('plan_to', language, x=name, a=to)}"))
+    lines += [bus(way.after)] if way.after else []
+    return lines + ([by_auto(way.auto_after)] if way.auto_after else walk(way.walk_after))
+
+
+def plan(plan: Plan, now: datetime, stations: Stations, language: str) -> str:
+    """The whole day, place by place."""
+    first, last = plan.legs[0].way, plan.legs[-1]
+    ends = last.way.arrives + (last.end.stay or STAY if last.visit else timedelta(0))
+    visits = sum(leg.visit for leg in plan.legs)
+    starts = clock(first.leaves, language, _day(first.leaves, now))
+    finish = clock(ends, language, _day(ends, first.leaves))
+    head = [
+        bold(say("plan" if visits > 1 else "plan_one", language, n=visits)),
+        _fit(say("plan_times", language, a=bold(starts), b=bold(finish))),
+        say("plan_from", language, x=plan.legs[0].start.name),
+        say("plan_fare", language, p=plan.fare) if plan.fare else "",
+    ]
+    blocks = ["\n".join(filter(None, head))]
+    if plan.too_late_for:
+        blocks.insert(0, say("plan_late", language, t=clock(plan.too_late_for, language)))
+    for number, leg in enumerate(plan.legs, 1):
+        leaves, arrives = leg.way.leaves, leg.way.arrives
+        reach = say("plan_reach", language, t=bold(clock(arrives, language)))
+        stay = ""
+        if leg.visit:
+            stay = say("plan_stay", language, t=_stay(leg.end.stay or STAY, language))
+        lines = [
+            _heading(f"{number}. {leg.end.name}"),
+            say("plan_leave", language, t=clock(leaves, language)),
+            *_way(leg.way, stations, language),
+            _dots(reach, stay),
+        ]
+        blocks.append("\n".join(lines))
+    notes = [
+        say("plan_unknown", language, x=", ".join(plan.unknown)) if plan.unknown else "",
+        say("plan_far", language, x=", ".join(plan.too_far)) if plan.too_far else "",
+        say("plan_most", language, n=visits, x=", ".join(plan.left_out)) if plan.left_out else "",
+        say("plan_order", language) if plan.chose_order else "",
+        say("plan_hour", language, x=plan.guessed_stay) if plan.guessed_stay else "",
+        say("plan_open", language),
+    ]
+    blocks += [card("\n".join(filter(None, notes))), say("plan_tap", language)]
+    return "\n\n".join([*blocks, _note("timetable", language)])
 
 
 def _far(km: float, language: str) -> str:

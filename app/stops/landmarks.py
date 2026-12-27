@@ -33,6 +33,25 @@ NICKNAMES = {
     "tata hospital": "Tata Memorial Hospital", "tata memorial": "Tata Memorial Hospital",
     "jijamata udyan": "Rani Baug", "हिरानंदानी": "Hiranandani Gardens", "chowpatty": "Girgaum Chowpatty Beach",
     "girgaon chowpatty": "Girgaum Chowpatty Beach",
+    # Famous sights, by the names people use in Hindi and Marathi
+    "juhu chowpatty": "Juhu Beach", "राणीची बाग": "Rani Baug", "घारापुरी": "Elephanta Caves",
+    "घारापुरी लेणी": "Elephanta Caves", "एलिफेंटा": "Elephanta Caves",
+    "एलिफेंटा की गुफाएँ": "Elephanta Caves", "elephanta": "Elephanta Caves",
+    "elephanta island": "Elephanta Caves", "क्रॉफर्ड मार्केट": "Crawford Market",
+    "क्रॉफ़र्ड मार्केट": "Crawford Market", "bandra bandstand": "Bandstand",
+    "bandstand bandra": "Bandstand", "बांद्रा किल्ला": "Bandra Fort", "वांद्रे किल्ला": "Bandra Fort",
+    "बांद्रा का किला": "Bandra Fort", "हँगिंग गार्डन": "Hanging Gardens", "हैंगिंग गार्डन": "Hanging Gardens",
+    "hanging garden": "Hanging Gardens",
+    "नेहरू सायन्स सेंटर": "Nehru Science Centre", "नेहरू साइंस सेंटर": "Nehru Science Centre",
+    "एस्सेल वर्ल्ड": "Essel World", "pagoda": "Global Pagoda", "पॅगोडा": "Global Pagoda",
+    "पगोडा": "Global Pagoda", "फिल्म सिटी": "Mumbai Film City", "banganga": "Banganga Tank",
+    "बाणगंगा": "Banganga Tank", "वरळी सी फेस": "Worli Seaface", "वरली सी फेस": "Worli Seaface",
+    "फ्लोरा फाउंटन": "Flora Fountain", "फ्लोरा फाउंटेन": "Flora Fountain",
+    "babulnath temple": "Babulnath", "बाबुलनाथ": "Babulnath", "बाबुलनाथ मंदिर": "Babulnath",
+    "mumbadevi": "Shree Mumbadevi Temple", "mumbadevi temple": "Shree Mumbadevi Temple",
+    "mumba devi": "Shree Mumbadevi Temple", "मुंबादेवी": "Shree Mumbadevi Temple",
+    "मुंबादेवी मंदिर": "Shree Mumbadevi Temple", "powai lake": "Powai Lake Viewpoint",
+    "पवई तलाव": "Powai Lake Viewpoint", "पवई लेक": "Powai Lake Viewpoint", "येऊर": "Yeoor",
 }  # fmt: skip
 # Words that are in too many names to say which place is meant
 GENERIC = {
@@ -126,6 +145,11 @@ class Landmarks:
         return _one(
             sorted(self._exact.get(key, []), key=lambda s: key not in normalise(s.names["en"]))
         )
+
+    def at(self, lat: float, lon: float) -> Spot | None:
+        """The place that is exactly here."""
+        spots = (spot for same in self._exact.values() for spot in same)
+        return next((s for s in spots if km((lat, lon), (s.lat, s.lon)) < 0.003), None)
 
     def find(self, name: str) -> Spot | None:
         """The place with this name, or the closest name. Nothing rather than a wild guess."""

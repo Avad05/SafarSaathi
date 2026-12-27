@@ -23,6 +23,10 @@ CSMT = [
     "सीएसएमटी", "सीएसटी", "वीटी", "व्हीटी", "मुंबई सीएसएमटी", "मुंबई सीएसटी", "छत्रपती शिवाजी महाराज टर्मिनस",
     "छत्रपति शिवाजी महाराज टर्मिनस", "छत्रपती शिवाजी टर्मिनस", "छत्रपति शिवाजी टर्मिनस",
 ]  # fmt: skip
+NATIONAL_PARK = [
+    "national park", "sanjay gandhi national park", "sgnp", "नॅशनल पार्क", "नेशनल पार्क", "राष्ट्रीय उद्यान",
+    "संजय गांधी राष्ट्रीय उद्यान",
+]  # fmt: skip
 # Names people use that the feeds don't have
 NICKNAMES = {
     "rail:CSMT": CSMT,
@@ -34,8 +38,8 @@ NICKNAMES = {
     "rail:PR": ["kem", "kem hospital", "केईएम", "केईएम हॉस्पिटल"],
     "rail:TKNG": ["ltt", "lokmanya tilak terminus", "kurla terminus"],
     "rail:MX": ["mahalaxmi temple", "mahalaxmi mandir"],
-    "rail:BVI": ["national park", "sanjay gandhi national park", "sgnp"],
-    "metro:rashtriya_udyan": ["national park", "sanjay gandhi national park", "sgnp"],
+    "rail:BVI": NATIONAL_PARK,
+    "metro:rashtriya_udyan": NATIONAL_PARK,
     "metro:siddhivinayak": ["siddhivinayak temple", "siddhivinayak mandir", "सिद्धिविनायक मंदिर"],
     "rail:BEPR": ["belapur", "बेलापूर", "बेलापुर"],
     "rail:SWDV": ["seawoods"],

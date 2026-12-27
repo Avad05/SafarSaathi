@@ -11,7 +11,7 @@ import logging
 import httpx
 
 from app.config import settings
-from app.understanding.check import not_said, said
+from app.understanding.check import not_said, only_said, said
 from app.understanding.gemini import Audio, Gemini
 from app.understanding.prompt import FOLLOW_UP, SYSTEM
 from app.understanding.schema import Query
@@ -40,6 +40,9 @@ EXTRA_HELP = """
 Language, once more: place names say nothing about it. Look only at the other words. "to", "from",
 "by", "next" and "when" are en, so "Sion to Kurla by metro" is en. Romanised Hindi has words like
 se, kaise, kab, ke liye. Romanised Marathi has words like la, varun, kasa, konti, pasun.
+
+Day, once more: "tomorrow", "kal", "कल", "udya" and "उद्या" are "day":"tomorrow". "Sunday ko",
+"रविवार को" and "रविवारी" are "day":"sunday". Never leave a day out if they named one.
 
 One more example
 
@@ -92,7 +95,7 @@ class Backup:
                             "schema": _schema(),
                         },
                     },
-                    "max_completion_tokens": 400,  # they reserve this much of our allowance
+                    "max_completion_tokens": 500,  # they reserve this much of our allowance
                     **self._extra,
                 },
             )
@@ -198,7 +201,7 @@ class Reader:
                         text = f"{context or ''} {query.heard if voice else message}"
                         if wrong := not_said(query, text):
                             log.warning("%s named a place that nobody said", name)
-                            doubtful = doubtful or _without(query, wrong)
+                            doubtful = doubtful or _without(query, wrong, text)
                             continue
                         if name != "Gemini":
                             log.warning("%s answered instead of Gemini", name)
@@ -217,9 +220,9 @@ class Reader:
                 task.cancel()
 
 
-def _without(query: Query, places: list[str]) -> Query:
+def _without(query: Query, places: list[str], text: str) -> Query:
     """The bot then asks for them. For the next train it would not ask where to, but show all."""
-    changes = dict.fromkeys(places)
+    changes = dict.fromkeys(places) | {"stops": only_said(query, text)}
     if "destination" in places and query.intent == "next_arrival":
         changes["intent"] = "plan_trip"
     return query.model_copy(update=changes)

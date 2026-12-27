@@ -10,8 +10,10 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from app.stops.landmarks import Spot
+from app.stops.text import normalise
 from app.transit.alerts import Alert
-from app.understanding.schema import Query, When
+from app.transit.day import Way
+from app.understanding.schema import Query, Visit, When
 
 KEEP_SECONDS = 600
 PIN_LASTS = timedelta(minutes=10)
@@ -22,7 +24,11 @@ Button = Literal["later", "back", "bus", "train", "auto", "services", "remind"]
 class Session:
     question: Query | None = None  # the last trip question, with its follow-ups filled in
     time_given: datetime | None = None  # the time in it is the first one after this
-    missing: Literal["origin", "destination"] | None = None  # what we asked them for
+    missing: Literal["origin", "destination", "stops"] | None = None  # what we asked them for
+    plan: Query | None = None  # the last day out they planned
+    way: Way | None = None  # the trip we suggested last
+    legs: list[tuple[str, str]] = field(default_factory=list)  # label, and one part of the day
+    live: list[tuple[str, str]] = field(default_factory=list)  # label, and a bus to follow
     shown_until: datetime | None = None  # when the last train we showed leaves
     arrives: datetime | None = None  # when the first trip we showed gets there
     not_before: datetime | None = None  # for the way back: they must get there first
@@ -35,6 +41,7 @@ class Session:
     notices: list[Alert] = field(default_factory=list)  # closures and delays on this trip
     by_rail: bool = False  # they pressed "by train"
     by_auto: bool = False  # or "with an auto"
+    best_only: bool = False  # for a part of a day out: no later trains, so it takes less time
     from_door: bool = False  # `shown_until` is when they set off, not when a train leaves
     pin: Spot | None = None  # the location they shared, forgotten with the rest
     pin_time: datetime | None = None
@@ -53,10 +60,30 @@ class Session:
         if not self.question:
             return None
         fields = {"language", "intent", "origin", "destination", "via", "mode", "time"}
+        fields |= {"stops"} if self.question.stops else set()
         text = f"Previous question: {self.question.model_dump_json(include=fields)}"
         if self.missing:
             text += f"\nThe bot then asked for the {self.missing}."
         return text
+
+    def add_day(self, new: Query, now: datetime) -> Query:
+        """A day out, or a change to the one they planned before."""
+        old, missing = self.plan, self.missing
+        if old and new.follow_up:
+            changes = {
+                "origin": new.origin or old.origin,
+                "destination": new.destination or old.destination,
+                "time": old.time if new.time.type in ("now", "later") else new.time,
+                "stops": _changed(old.stops, new.stops),
+                "in_order": new.in_order or old.in_order,
+                "intent": "itinerary",
+            }
+            if missing == "origin" and not new.origin and new.destination:
+                changes |= {"origin": new.destination, "destination": old.destination}
+            new = new.model_copy(update=changes)
+        self.start(new, now)
+        self.plan = new
+        return new
 
     def add(self, new: Query, now: datetime) -> Query:
         """Fill in what a follow-up leaves out. Anything else starts a new question."""
@@ -80,6 +107,8 @@ class Session:
                 if _is_way_back(new, old) and self.arrives:
                     changes["time"] = When(type="now", value=None)
                     self.not_before = self.arrives
+            elif new.time.day:
+                self.time_given, self.not_before = now, None
             else:
                 # "At 8 pm?" means the day we were talking about, which may be tomorrow
                 day = (self.arrives if _is_way_back(new, old) else self.not_before) or (
@@ -87,6 +116,8 @@ class Session:
                 )
                 self.time_given = max(now, day.replace(hour=0, minute=0))
                 self.not_before = None
+                if old.time.day and not _is_way_back(new, old):
+                    changes["time"] = new.time.model_copy(update={"day": old.time.day})
             self.question = new.model_copy(update=changes)
         else:
             self.start(new, now)
@@ -143,9 +174,20 @@ class Session:
             follow_up=True,
         )
 
-    def ask_for(self, missing: Literal["origin", "destination"]) -> None:
-        self.question = self.question.model_copy(update={missing: None})
+    def ask_for(self, missing: Literal["origin", "destination", "stops"]) -> None:
+        self.question = self.question.model_copy(
+            update={missing: [] if missing == "stops" else None}
+        )
         self.missing = missing
+        if self.question.intent == "itinerary":
+            self.plan = self.question
+
+
+def _changed(old: list[Visit], new: list[Visit]) -> list[Visit]:
+    """The places with what they changed: how long they stay, one more, or one less."""
+    changes = {normalise(visit.place): visit for visit in new}
+    kept = [changes.pop(normalise(visit.place), visit) for visit in old]
+    return [visit for visit in [*kept, *changes.values()] if visit.minutes != 0]
 
 
 def _is_way_back(new: Query, old: Query) -> bool:

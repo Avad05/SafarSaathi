@@ -16,8 +16,9 @@ from secrets import token_hex
 import httpx
 
 from app import privacy
+from app.channels.live_map import STOP, live_maps
 from app.config import settings
-from app.orchestrator import OnMap, answer, on_map, share
+from app.orchestrator import OnMap, answer, on_map, one_leg, share
 from app.reminding import due
 from app.replies import render
 from app.replies.markup import bold, plain, to_html
@@ -41,6 +42,9 @@ LONGEST_VOICE_NOTE = 60  # seconds
 TYPING_SECONDS = 4  # Telegram hides "typing..." after 5
 MAP = "map:"  # how the data of a button for a place starts
 UNSET = "unset:"  # and of one that cancels a reminder
+FOLLOW = "bus:"  # and of one that shows a bus on a live map
+LEG = "leg:"  # and of one for a part of their day out
+ROUTE = "https://www.google.com/maps/dir/"
 SEND_LOCATION = "location"  # this one sends their location, so Telegram draws it as a keyboard
 REMIND_SECONDS = 10  # how often to look for reminders to send
 BUTTONS_IN_A_ROW = 2  # a third would cut the words off on a phone
@@ -103,7 +107,7 @@ class Telegram:
             }
         elif buttons:
             # Places have long names, so each gets a row of its own
-            alone = (MAP, UNSET)
+            alone = (MAP, UNSET, FOLLOW, LEG, ROUTE)
             places = [[_key(*one)] for one in buttons if one[1].startswith(alone)]
             keys = [_key(*one) for one in buttons if not one[1].startswith(alone)]
             rows = [keys[i : i + BUTTONS_IN_A_ROW] for i in range(0, len(keys), BUTTONS_IN_A_ROW)]
@@ -173,6 +177,8 @@ def with_buttons(text: str, session: Session) -> Reply:
     return text, [
         *((label, f"{MAP}{language}:{code}") for label, code in session.places),
         *((label, f"{UNSET}{language}:{one}") for label, one in session.unset),
+        *((label, f"{FOLLOW}{language}:{code}") for label, code in session.live),
+        *((label, _leg(code, language)) for label, code in session.legs),
         *render.ticket_buttons(session.tickets, language),
         *(
             (say(f"btn_{name}", language), f"{session.reply_id}:{name}")
@@ -180,6 +186,10 @@ def with_buttons(text: str, session: Session) -> Reply:
             if name in session.buttons
         ),
     ]
+
+
+def _leg(code: str, language: str) -> str:
+    return code if code.startswith(ROUTE) else f"{LEG}{language}:{code}"
 
 
 async def reply_and_buttons(query: Query, stations: Stations, session: Session) -> Reply:
@@ -283,6 +293,15 @@ async def handle_press(
     if press.get("data", "").startswith(UNSET):
         await cancel_reminder(press, telegram)
         return
+    if press.get("data", "").startswith(FOLLOW):
+        await follow_bus(press, telegram)
+        return
+    if press.get("data", "").startswith(STOP):
+        await stop_following(press, telegram)
+        return
+    if press.get("data", "").startswith(LEG):
+        await show_leg(press, telegram, stations, sessions)
+        return
     reply_id, _, button = press.get("data", "").partition(":")
     session = sessions.get(chat)
     async with session.lock:
@@ -325,6 +344,61 @@ async def show_map(press: dict, telegram: Telegram, stations: Stations) -> None:
             await telegram.send_map(press["message"]["chat"]["id"], place, language)
     except TelegramError as error:
         log.error("Could not show a map: %s", error)
+
+
+def _language_and(press: dict, prefix: str) -> tuple[str, str]:
+    language, _, rest = press["data"].removeprefix(prefix).partition(":")
+    return (language if language in ("en", "hi", "mr") else "en"), rest
+
+
+async def follow_bus(press: dict, telegram: Telegram) -> None:
+    """The buttons stay, so they can look at another bus."""
+    language, code = _language_and(press, FOLLOW)
+    trip, _, stop = code.partition(":")
+    chat = press["message"]["chat"]["id"]
+    try:
+        await telegram.call("answerCallbackQuery", callback_query_id=press["id"])
+        if problem := await live_maps.start(telegram, chat, trip, stop, language):
+            await send(telegram, chat, problem)
+    except TelegramError as error:
+        log.error("Could not show a bus: %s", error)
+
+
+async def stop_following(press: dict, telegram: Telegram) -> None:
+    language, _ = _language_and(press, STOP)
+    message, chat = press["message"], press["message"]["chat"]["id"]
+    running = live_maps.stop(chat)
+    try:
+        text = say("map_ended", language)
+        await telegram.call("answerCallbackQuery", callback_query_id=press["id"], text=text)
+        if not running:  # the bot was restarted since
+            await telegram.call(
+                "editMessageReplyMarkup", chat_id=chat, message_id=message["message_id"]
+            )
+    except TelegramError as error:
+        log.warning("%s", error)
+
+
+async def show_leg(press: dict, telegram: Telegram, stations: Stations, sessions: Sessions) -> None:
+    """The buttons stay, so they can open one part of the day after another."""
+    language, code = _language_and(press, LEG)
+    chat = press["message"]["chat"]["id"]
+    session = sessions.get(chat)
+    limit = limits.reached(chat)
+    note = {"text": plain(say(limit, language, n=settings.questions_a_day))} if limit else {}
+    try:
+        await telegram.call("answerCallbackQuery", callback_query_id=press["id"], **note)
+    except TelegramError as error:
+        log.warning("%s", error)  # the answer matters more
+    if limit:
+        return
+    async with session.lock, typing(telegram, chat):
+        try:
+            text = await one_leg(code, language, stations, session)
+            reply = with_buttons(text, session) if text else say("old_button", language)
+        except Exception as error:  # noqa: BLE001, one bad press must not stop the bot
+            reply = failed(error, language)
+    await send(telegram, chat, reply)
 
 
 async def cancel_reminder(press: dict, telegram: Telegram) -> None:

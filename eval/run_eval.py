@@ -3,6 +3,7 @@
     uv run python -m eval.run_eval                                      # typed, default model
     uv run python -m eval.run_eval --model gemini-helium
     uv run python -m eval.run_eval --questions eval/questions/follow_ups.jsonl
+    uv run python -m eval.run_eval --questions eval/questions/days.jsonl
     uv run python -m eval.run_eval --service groq --per-minute 5        # one of the backups
     uv run python -m eval.run_eval --clips data/clips                   # voice, one call
     uv run python -m eval.run_eval --clips data/clips --transcribe      # voice, two calls
@@ -55,6 +56,9 @@ class RateLimitCounter(logging.Handler):
 
 
 def same(field: str, expected, got) -> bool:
+    if field == "stops":
+        got = [[visit["place"].strip().lower(), visit["minutes"]] for visit in got]
+        return got == [[place.lower(), minutes] for place, minutes in expected]
     if field in ("origin", "destination", "via"):
         return (got.strip().lower() if got else None) in [e and e.lower() for e in expected]
     # A follow-up may repeat the previous vehicle: the merged question is the same
@@ -106,7 +110,7 @@ async def ask(gemini: Gemini, question: dict, wait: float, vocabulary: list[str]
             message = heard = await gemini.transcribe(message, vocabulary)
         query = (await gemini.understand(message, context(question))).model_dump()
         query["heard"] = heard or query["heard"]
-        query["time_type"] = query["time"]["type"]
+        query["time_type"], query["day"] = query["time"]["type"], query["time"]["day"]
     except Exception as error:  # noqa: BLE001, one failed call must not lose the rest
         return {"question": question, "error": f"{type(error).__name__}: {error}"[:300]}
     seconds = time.monotonic() - started
@@ -120,7 +124,7 @@ async def ask(gemini: Gemini, question: dict, wait: float, vocabulary: list[str]
     checked = [
         f for f in FIELDS if "clip" not in question or f not in ("origin", "destination", "via")
     ]
-    checked += ["time_type"] if "time_type" in question else []
+    checked += [f for f in ("time_type", "day", "stops", "in_order", "route") if f in question]
     wrong = [f for f in checked if not same(f, expected[f], query[f])]
     return {"question": question, "query": query, "wrong": wrong, "seconds": seconds}
 

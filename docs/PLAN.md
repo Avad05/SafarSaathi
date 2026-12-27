@@ -74,7 +74,7 @@ Meta's confirmation codes were not arriving, so on 24 December we decided to bui
 
 - **Why Telegram is easier:** the token comes from @BotFather in minutes, it is free, there is no limit of 5 test phones, and it runs on a laptop without a public address.
 - **Same rule on user data.** Telegram's [terms](https://telegram.org/tos/bot-developers) also ban using bot messages to build AI models **[checked]**. So the free Gemini key answers only the Telegram IDs in `TELEGRAM_TESTERS`, which is our own team. Commuters need the paid key.
-- **Don't leave WhatsApp to the end.** Its buttons, formatting and 24-hour rule are different. Aim to connect it by 31 January. If Meta still blocks us in mid-February, agree with the guide to demo on Telegram.
+- **WhatsApp comes last** (decided on 27 December). First the bot is finished on Telegram, with live buses and day plans, and then we move it over. Its buttons, formatting and 24-hour rule are different, so keep at least three weeks for it. If Meta still blocks us in mid-February, agree with the guide to demo on Telegram.
 
 ### 2.4 Problems in the report's design to fix
 
@@ -326,11 +326,11 @@ Answer the questions that could sink the project before writing features.
 - [x] Trips that mix bus and train or metro (built on 25 December, `app/transit/mixed.py`). For a place that is not a walk from a station, the bot finds the stations a direct bus reaches, asks OTP for the trains between them, and joins the two. It allows 5 minutes between the bus and the train, and offers an auto instead. A direct bus is preferred if it takes about as long. One bus at each end; trips with two buses in a row are not covered
 - [x] "Via Dadar" works. OTP 2.10 fails when asked to pass through a station of a metro line with no fixed times
 - [ ] A fluent speaker checks every Hindi and Marathi reply in `app/replies/render.py`. Nearly all were reworded on 25 December
-- [ ] WhatsApp, by 31 January: webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
+- [ ] WhatsApp, once the bot is complete on Telegram: webhook with Meta signature check. Return 200 at once and process in the background; ignore repeated message IDs.
 - [ ] Gemini understanding with a few-shot prompt in 3 languages, including Hinglish and Romanised Marathi
 - [x] Sessions, help, polite refusal of off-topic questions
 - [ ] Language menu
-- [ ] First 150 evaluation questions (76 so far, 19 of them follow-ups). The scoring script is ready
+- [ ] First 150 evaluation questions (98 so far, 19 of them follow-ups, 22 about day plans and live buses). The scoring script is ready
 - [x] Deal with slow Gemini replies: "typing…" shows until the answer. If Gemini fails, or takes over 3 s (5 s for voice), Groq is asked too, then OpenRouter, and the first answer wins
 - [x] Refuse a place that isn't in the message (`app/understanding/check.py`), whichever AI named it. Another AI is asked, and if none does better, the bot asks for the place. Gemini once invented one for "CSMT to Juhu Beach"
 - [ ] Tune the backups on real voice notes: Groq's Whisper heard "Antheri" in our one computer-spoken clip
@@ -371,6 +371,9 @@ Answer the questions that could sink the project before writing features.
 - [ ] Voice notes: download, send to Gemini, echo what was heard ("You asked: …")
 - [x] A place lost while listening: "Kanjurmarg ते दिवा" got a list of all trains from Kanjurmarg. If a voice note about a trip names fewer than two places, what was heard is read once more as text, and the place is added if both readings agree on the rest. It costs one more Gemini request. A destination that the bot doesn't trust is now asked for (built on 25 December)
 - [ ] Record 60 test clips and measure how often the right stop is found
+- [x] Where a bus is now (built on 27 December, `Buses.track` and `app/channels/live_map.py`). "Where is bus 332?" says where it was last seen, how long ago, how many stops away, and when it comes. A button shows it on Telegram's own live map, which moves every 30 seconds for up to 30 minutes. The feed's "next stop" is a guess, often 3 stops past the last position, so we work out the nearest stop ourselves. Positions are kept for 30 seconds only and shown with credit, as the feed's terms ask
+- [x] Where a metro train is now: **nobody publishes this.** We looked again on 27 December: the feed has no positions, and other projects place trains by the timetable. So the bot says so. For line 1 it adds where the next train should be by the timetable; the other lines only have "every 7 min"
+- [ ] Try the live map on a real phone during the day, next to the bus itself or the operator's app
 - [x] Follow-ups using the session ("and by metro?", "after that?", "and back?")
 - [ ] "Anything earlier?" as a follow-up
 - [ ] **Confirm the refresh has picked up a bus feed valid beyond 15 Feb**
@@ -392,6 +395,9 @@ Answer the questions that could sink the project before writing features.
 - [ ] Alerts for local trains and buses: we found no feed. Live delays and cancellations come from RailRadar, trip by trip
 - [x] Privacy, ahead of schedule (built on 25 December, `app/privacy.py`). `/privacy` or "do you store my voice messages?" says what goes to Google, Groq and OpenRouter, and what we keep. `/delete` or "delete my data" removes the last question, the location and all reminders. Both commands work without any AI, and for people who are not testers
 - [x] A limit for each person, ahead of schedule (`app/sessions/limits.py`): 10 questions a minute and 100 a day, set in `.env`. The two commands and the hospital and police button always work. It doesn't protect RailRadar's 500 requests a month: one person could use those up within their daily limit. Gemini's free key allows 500 questions a day for everyone together, and one full evaluation run uses more than 60. When they run out, Groq answers
+- [x] A day out with several places, which the report doesn't promise (built on 27 December, `app/transit/day.py`). "Tomorrow at 10 from Dadar: Gateway of India, Haji Ali for 2 hours and Juhu beach, then back" gives the shortest order and every ride, with a button for the full steps of each. "Skip Haji Ali" or "2 hours at Juhu" changes it. Up to 6 places, 1 hour each unless they say so. Places we can't reach, such as Elephanta, are named and left out. It doesn't know opening times
+- [x] Named days, in every question: "tomorrow", "on Sunday", "रविवारी"
+- [ ] Have two people plan a real day with it and say what was wrong or missing
 - [x] Fares and a "Buy ticket" button, which was only a "could have" (built on 25 December, `app/transit/fares.py`). Train and metro fares come from the timetables; the bus one has none. The button leads to the official app's page or WhatsApp chat, without a message in between, and the bot never handles money. With two tickets there are two buttons. Buses, and metros without a chat, have none. CSMT to Panvel (₹20, ₹100, AC ₹110) and Panvel to Vashi (₹15, ₹65, AC ₹70) match a 2026 news report
 - [x] "Buy ticket" leads to RailOne in the Play Store, where people press "Open" (decided on 25 December). It can't open the app itself: on an Android phone we tried the railways' own link, five links that name the app and three to the Play Store's launcher, and none did. m-Indicator can, probably because an installed app may start another one; a Telegram bot can only send web links. The button uses our page, `web/railone/index.html`, hosted from the public repository `open-railone`. After a change, copy it there too
 - [ ] Try that button on an iPhone. The railways list RailOne for their link there, so it may open the app

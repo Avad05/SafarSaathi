@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 
 DATABASE = Path("data/buses.sqlite")
 LIVE_URL = "https://maps.reclaim.city/mumbai/rt/trip_updates.pb"
+POSITIONS_URL = "https://maps.reclaim.city/mumbai/rt/vehicle_positions.pb"
 KEEP_SECONDS = 30
 STALE_SECONDS = 120  # older live data must not be called live
 WALK = 3.5  # walking a km costs as much as riding this many
@@ -35,6 +36,8 @@ WALK_MINUTES = 13  # per km in a straight line
 SPEED_KMH = 15  # straight line between stops: median of 714 live buses, Thursday 3 pm
 LATE = timedelta(minutes=45)  # how far a live bus may be from its timetable
 AHEAD = timedelta(hours=3)
+LOST = timedelta(minutes=10)  # a bus not heard from for longer than this could be anywhere
+BEHIND = 15  # stops. The feed's "next stop" is worked out, often 3 stops past the last position
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,24 @@ class Bus:
     trip: str = ""
 
 
+@dataclass(frozen=True)
+class Sighting:
+    """Where a bus was when it last sent its position. That is often a few minutes ago."""
+
+    route: str
+    towards: str
+    trip: str
+    lat: float
+    lon: float
+    heading: int  # degrees, 0 is north
+    seen: datetime
+    near: str  # the stop on its route it was nearest to
+    stop: str = ""  # the name of the stop they are waiting at
+    stop_id: str = ""
+    left: int | None = None  # how many stops it was away from there
+    arrives: datetime | None = None  # there, as the feed predicts
+
+
 class NoBusData(Exception):
     """The timetable is missing or has expired."""
 
@@ -72,6 +93,9 @@ class Buses:
         self._live: dict[str, dict[str, int]] = {}
         self._fetched = float("-inf")
         self._lock = asyncio.Lock()
+        self._seen: dict[str, gtfs_realtime_pb2.VehiclePosition] = {}
+        self._looked = float("-inf")
+        self._looking = asyncio.Lock()
 
     def _open(self) -> sqlite3.Connection:
         if not self._db:
@@ -96,6 +120,7 @@ class Buses:
                 "SELECT pattern, stop, km FROM calls ORDER BY pattern, seq"
             ):
                 self._routes[pattern].append((stop, travelled))
+            self._pattern = dict(self._db.execute("SELECT id, pattern FROM trips"))
             self._stations = defaultdict(list)  # stop -> the stations near it
             self._around: dict[str, dict[str, float]] = {}  # station -> the stops near it
             for station, stop, away in self._db.execute("SELECT station, stop, km FROM near"):
@@ -136,6 +161,12 @@ class Buses:
         """The name of a stop, and where it is."""
         self._open()
         return (self._stops[stop], *self._at[stop]) if stop in self._at else None
+
+    def name_at(self, lat: float, lon: float) -> str | None:
+        """The stop that is exactly here."""
+        self._open()
+        same = (s for s, at in self._at.items() if km((lat, lon), at) < 0.003)
+        return next((self._stops[stop] for stop in same), None)
 
     def where(self, place: BusStops) -> list[tuple[float, float]]:
         self._open()
@@ -244,6 +275,65 @@ class Buses:
         time = update.get(stop) if update else None
         return update is not None, datetime.fromtimestamp(time, IST) if time else None
 
+    async def track(self, trip: str, stop: str, now: datetime) -> Sighting | None:
+        """Where this bus is, for someone waiting at this stop. Nothing if we have lost it, or if
+        it has passed them."""
+        self._open()
+        positions, updates = await asyncio.gather(self._positions(), self._updates())
+        time = updates.get(trip, {}).get(stop)
+        if trip not in positions or not time:
+            return None
+        return self._sighting(positions[trip], now, stop, datetime.fromtimestamp(time, IST))
+
+    async def running(self, route: str, now: datetime) -> list[Sighting]:
+        """Every bus of this route that is sending its position, last seen first."""
+        self._open()
+        found = {}
+        for trip, position in (await self._positions()).items():
+            asked = trip in self._pattern and _same_route(route, self._number(trip)[0])
+            if asked and (seen := self._sighting(position, now)):
+                # The feed lists some buses twice, under two trips
+                found.setdefault(position.vehicle.id or trip, seen)
+        return sorted(found.values(), key=lambda s: s.seen, reverse=True)
+
+    def _number(self, trip: str) -> tuple[str, str]:
+        return self._db.execute(
+            "SELECT route, towards FROM patterns WHERE id = ?", (self._pattern[trip],)
+        ).fetchone()
+
+    def _sighting(
+        self, bus, now: datetime, stop: str = "", arrives: datetime | None = None
+    ) -> Sighting | None:
+        trip, at = bus.trip.trip_id, (bus.position.latitude, bus.position.longitude)
+        seen = datetime.fromtimestamp(bus.timestamp, IST)
+        if trip not in self._pattern or now - seen > LOST:
+            return None
+        calls = [call for call, _ in self._routes[self._pattern[trip]]]
+        # A route can pass one place twice, so look only at the stops just before its next one
+        upcoming = [i for i, call in enumerate(calls) if call == bus.stop_id]
+        last = min(upcoming, key=lambda i: abs(i - bus.current_stop_sequence), default=None)
+        first = 0 if last is None else max(0, last - BEHIND)
+        around = range(first, len(calls) if last is None else last + 1)
+        around = [i for i in around if calls[i] in self._at]
+        if not around:
+            return None
+        here = min(around, key=lambda i: (km(at, self._at[calls[i]]), -i))
+        theirs = [i for i, call in enumerate(calls) if call == stop and i >= here]
+        if stop and not theirs:
+            return None
+        return Sighting(
+            *self._number(trip),
+            trip,
+            *at,
+            round(bus.position.bearing) % 360,
+            seen,
+            self._stops[calls[here]],
+            self._stops.get(stop, ""),
+            stop,
+            theirs[0] - here if theirs else None,
+            arrives,
+        )
+
     def _patterns(self, db, origin: BusStops, destination: BusStops | None) -> dict:
         """Pattern -> (stop, position, km) to board and to get off, for the least riding
         and walking."""
@@ -284,28 +374,42 @@ class Buses:
             if time.monotonic() - self._fetched < KEEP_SECONDS:
                 return self._live
             self._live, self._fetched = {}, time.monotonic()
-            try:
-                async with httpx.AsyncClient(timeout=6, transport=self._transport) as client:
-                    response = await client.get(LIVE_URL)
-                feed = gtfs_realtime_pb2.FeedMessage()
-                feed.ParseFromString(response.raise_for_status().content)
-            except (httpx.HTTPError, DecodeError) as error:
-                log.warning("Live buses failed: %s", type(error).__name__)
-                return self._live
-            if time.time() - feed.header.timestamp > STALE_SECONDS:
-                log.warning("Live buses are out of date")
-                return self._live
-            for entity in feed.entity:
+            for entity in await self._fetch(LIVE_URL):
                 update = entity.trip_update
                 self._live[update.trip.trip_id] = {
                     s.stop_id: s.departure.time or s.arrival.time for s in update.stop_time_update
                 }
             return self._live
 
+    async def _positions(self) -> dict[str, gtfs_realtime_pb2.VehiclePosition]:
+        """Trip -> its bus. Kept for half a minute only: positions belong to the operators, so
+        we may not store them."""
+        async with self._looking:
+            if time.monotonic() - self._looked >= KEEP_SECONDS:
+                self._seen, self._looked = {}, time.monotonic()
+                found = [entity.vehicle for entity in await self._fetch(POSITIONS_URL)]
+                self._seen = {bus.trip.trip_id: bus for bus in found if bus.trip.trip_id}
+            return self._seen
+
+    async def _fetch(self, url: str) -> list:
+        """What is in a live feed. Nothing if it is down or old."""
+        try:
+            async with httpx.AsyncClient(timeout=6, transport=self._transport) as client:
+                response = await client.get(url)
+            feed = gtfs_realtime_pb2.FeedMessage()
+            feed.ParseFromString(response.raise_for_status().content)
+        except (httpx.HTTPError, DecodeError) as error:
+            log.warning("Live buses failed: %s", type(error).__name__)
+            return []
+        if time.time() - feed.header.timestamp > STALE_SECONDS:
+            log.warning("Live buses are out of date")
+            return []
+        return list(feed.entity)
+
 
 def _same_route(asked: str, number: str) -> bool:
     """ "332" also means "332 AS" and "332 LTD"; "A-332" is said for the air-conditioned one."""
-    digits = "".join(c for c in asked if c.isdigit())
+    digits = "".join(str(int(c)) for c in asked if c.isdecimal())  # also "३३२"
     return bool(digits) and digits == "".join(c for c in number.split()[0] if c.isdigit())
 
 

@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 from app.stops.bus_names import alike, sound, words
 from app.stops.landmarks import telling
 from app.stops.text import normalise
-from app.understanding.schema import Query
+from app.understanding.schema import Query, Visit
 
 PLACES = ("origin", "destination", "via")
 ALIKE = 0.8  # "Antheri" is Andheri
@@ -13,8 +13,13 @@ ALIKE = 0.8  # "Antheri" is Andheri
 
 def not_said(query: Query, text: str) -> list[str]:
     """Which of its places are not in the message, or in the question before it."""
-    return [end for end in PLACES if (place := getattr(query, end)) is not None
-            and not said(place, text)]  # fmt: skip
+    wrong = [end for end in PLACES if (place := getattr(query, end)) is not None
+             and not said(place, text)]  # fmt: skip
+    return wrong + (["stops"] if len(only_said(query, text)) < len(query.stops) else [])
+
+
+def only_said(query: Query, text: str) -> list[Visit]:
+    return [visit for visit in query.stops if said(visit.place, text)]
 
 
 def said(place: str, text: str) -> bool:

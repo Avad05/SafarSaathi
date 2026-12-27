@@ -35,7 +35,7 @@ class Metro:
 
     def reload(self) -> None:
         """Read the newest timetable the next time it is needed."""
-        for name in ("_patterns", "routes", "_lines"):
+        for name in ("_patterns", "routes", "_lines", "_fixed"):
             self.__dict__.pop(name, None)
 
     @cached_property
@@ -102,6 +102,54 @@ class Metro:
             found[f"metro:{stop}"].add(self.routes[line][0])
         return {stop: tuple(sorted(lines)) for stop, lines in found.items()}
 
+    @cached_property
+    def _fixed(self) -> list[tuple]:
+        """Trips with a time at each station: line, towards, days, and (station, name, time)s."""
+        files = list(self._raw.glob("*/metro/metro.gtfs.zip"))
+        if not files:
+            return []
+        with zipfile.ZipFile(max(files)) as z:
+            gaps = {f["trip_id"] for f in _rows(z, "frequencies")} if _has(z, "frequencies") else ()
+            routes = {
+                r["route_id"]: (r["route_short_name"], r["route_long_name"])
+                for r in _rows(z, "routes")
+            }
+            days = {
+                c["service_id"]: tuple(c[day] == "1" for day in DAYS) for c in _rows(z, "calendar")
+            }
+            stops = {s["stop_id"]: s for s in _rows(z, "stops")}
+            trips = {t["trip_id"]: t for t in _rows(z, "trips") if t["trip_id"] not in gaps}
+            calls = defaultdict(list)
+            for t in _rows(z, "stop_times"):
+                if t["trip_id"] in trips:
+                    stop = stops[t["stop_id"]]
+                    station = f"metro:{stop.get('parent_station') or t['stop_id']}"
+                    at = _since_midnight(t["departure_time"])
+                    calls[t["trip_id"]].append((int(t["stop_sequence"]), at, station))
+        return [
+            (routes[t["route_id"]], t["trip_headsign"], days[t["service_id"]], sorted(calls[trip]))
+            for trip, t in trips.items()
+            if t["service_id"] in days
+        ]
+
+    def on_the_way(self, stops: tuple[str, ...], now: datetime) -> list[tuple[Departure, str]]:
+        """The next train each way to these stations, and the station it should be at now. Only by
+        the timetable, and only for lines that have one."""
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        found = {}
+        for line, towards, days, calls in self._fixed:
+            if not days[now.weekday()]:
+                continue
+            theirs = next(((at, stop) for _, at, stop in calls[:-1] if stop in stops), None)
+            passed = [stop for _, at, stop in calls if midnight + at <= now]
+            if not theirs or not passed or midnight + theirs[0] <= now:
+                continue
+            departure = Departure(line, towards, midnight + theirs[0], None, theirs[1])
+            first = found.get((line, towards))
+            if not first or departure.departs < first[0].departs:
+                found[line, towards] = departure, passed[-1]
+        return list(found.values())
+
     def lines_at(self, stop: str) -> tuple[str, ...]:
         """The short names of the lines at this station."""
         return self._lines.get(stop, ())
@@ -139,6 +187,10 @@ class Metro:
 def _since_midnight(time: str) -> timedelta:
     hours, minutes, seconds = map(int, time.split(":"))
     return timedelta(hours=hours, minutes=minutes, seconds=seconds)
+
+
+def _has(z: zipfile.ZipFile, name: str) -> bool:
+    return f"{name}.txt" in z.namelist()
 
 
 def _rows(z: zipfile.ZipFile, name: str) -> list[dict]:

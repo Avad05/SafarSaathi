@@ -14,6 +14,14 @@ Intent:
 - next_arrival: when the next bus, metro or train comes, with or without a destination
 - plan_trip: how to get somewhere, how long it takes, which way is best, what the ticket costs or
   where to buy it
+- itinerary: wants to visit two or more places in one outing, or asks to plan a day. Put the
+  places in "stops", with the minutes they want to stay (2 hours is 120), or null. The origin is
+  where they start. Every place they want to see is a stop, the last one too. The destination is
+  null, unless they say that they go back or home at the end: then it is that place, or the origin
+  again. Going from one place to one other place
+  is plan_trip, also with a place on the way
+- track: asks where a bus, metro or train is right now, or to follow it on the map. The origin is
+  the stop where they wait, if they say it
 - nearest_stop: which stop or station is close by. If they name the place it should be close to
   ("bus stops near Powai"), that place is the origin. Also use it when they look for a hospital,
   police station, fire station, pharmacy (chemist, medical store), toilet, ATM or petrol pump
@@ -36,7 +44,8 @@ Don't correct, translate or guess a place. If a place isn't mentioned, use null.
 Via: a place they want to pass through on the way ("via Thane", "ठाणे से होकर", "ठाणे मार्गे",
 "दादरवरून" when it is neither end). It is never the origin or the destination.
 
-Time: convert to 24-hour HH:MM. If no time is given, use now.
+Time: convert to 24-hour HH:MM. If no time is given, use now. If they name a day ("tomorrow",
+"on Sunday", "कल", "उद्या", "रविवारी"), put it in "day", else leave it out.
 
 Mode: "local", "लोकल" and "ट्रेन" are train. If no vehicle is mentioned, use any.
 
@@ -64,6 +73,22 @@ I need to be in Vashi by 9 am, starting from Chembur
 "via":null,"mode":"train","route":null,"time":{"type":"depart_at","value":"18:40"},\
 "minutes_before":20,"follow_up":false}
 
+Tomorrow I want to see Gateway of India, Haji Ali for 2 hours and Juhu beach, starting 10 am from Dadar
+{"heard":null,"language":"en","intent":"itinerary","origin":"Dadar","destination":null,\
+"via":null,"mode":"any","route":null,"time":{"type":"depart_at","value":"10:00","day":"tomorrow"},\
+"stops":[{"place":"Gateway of India","minutes":null},{"place":"Haji Ali","minutes":120},\
+{"place":"Juhu beach","minutes":null}],"in_order":false,"follow_up":false}
+
+ठाण्याहून आधी सिद्धिविनायक, मग राणीची बाग बघायची आहे आणि परत ठाण्याला यायचं आहे
+{"heard":null,"language":"mr","intent":"itinerary","origin":"ठाणे","destination":"ठाणे",\
+"via":null,"mode":"any","route":null,"time":{"type":"now","value":null},\
+"stops":[{"place":"सिद्धिविनायक","minutes":null},{"place":"राणीची बाग","minutes":null}],\
+"in_order":true,"follow_up":false}
+
+332 नंबर की बस अभी कहाँ है?
+{"heard":null,"language":"hi","intent":"track","origin":null,"destination":null,\
+"via":null,"mode":"bus","route":"332","time":{"type":"now","value":null},"follow_up":false}
+
 और मेट्रो से?
 {"heard":null,"language":"hi","intent":"plan_trip","origin":null,"destination":null,\
 "via":null,"mode":"metro","route":null,"time":{"type":"now","value":null},"follow_up":true}
@@ -79,6 +104,10 @@ new message. Set follow_up to true if the new message needs it, and false if it 
   Copy both names exactly.
 - If the bot asked for the origin or the destination, a place name alone is that place.
   Otherwise a place name alone is the destination.
+- If the previous question is an itinerary, a change to it is itinerary too: "2 hours at Haji Ali",
+  "add Juhu beach", "skip Haji Ali" (minutes 0). Return only the places that change. If the bot
+  asked for the stops, the places they name are the stops.
+- "Where is it now?" about a bus just shown is track.
 - If the message is too short to tell the language, use the previous question's language.
 
 This adds one more time type:

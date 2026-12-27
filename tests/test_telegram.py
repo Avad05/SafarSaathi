@@ -322,7 +322,9 @@ def test_buttons_are_always_in_the_same_place():
     names = ("ticket", "remind", "later", "back", "auto", "bus")
     assert buttons == [say(f"btn_{name}", "en") for name in names]
     every = {key.removeprefix("btn_") for key in TEXT["en"] if key.startswith("btn_")}
-    assert every - {"cancel", "directions", "ticket"} == set(channel.BUTTON_ORDER)
+    assert every - {"cancel", "directions", "ticket", "where", "stop_map", "follow"} == set(
+        channel.BUTTON_ORDER
+    )
 
 
 def test_pressing_a_button_answers_once(chat):
